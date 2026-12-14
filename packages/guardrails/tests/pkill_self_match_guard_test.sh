@@ -162,6 +162,8 @@ check deny "lookup behind sudo inside the substitution" 'kill $(sudo pgrep sleep
 check deny "lookup piped inside the substitution"       'kill $(pgrep sleep | head -1)'
 check deny "pgrep piped to xargs kill"                  'pgrep sleep | xargs kill'
 check deny "pgrep -u piped to xargs -r kill -9"         'pgrep -u norm sleep | xargs -r kill -9'
+check deny "pgrep piped to xargs kill across a newline" 'pgrep sleep |
+xargs kill'
 check deny "lookup, filter, then xargs kill"            'pgrep sleep | head -1 | xargs kill'
 check deny "xargs with a value-taking option"           'pgrep sleep | xargs -I {} kill {}'
 check deny "stderr merged before the pipe"              'pgrep sleep 2>&1 | xargs kill'
