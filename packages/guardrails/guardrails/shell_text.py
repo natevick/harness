@@ -136,6 +136,7 @@ class Command(NamedTuple):
     argv: list
     inner: list
     piped: bool
+    background: bool = False
 
 
 class _Unit:
@@ -144,6 +145,9 @@ class _Unit:
 
     def add(self, text):
         self.word = (self.word or "") + text
+
+    def is_empty(self):
+        return self.word is None and not self.words and not self.inner
 
     def flush(self):
         if self.word is not None:
@@ -233,8 +237,13 @@ def _parse(text, index, closer):
         elif char == "&" and (text[max(index - 1, 0):index] in ("<", ">") or pair == "&>"):
             unit.add(char)
             index += 1
+        elif char == "\n" and unit.piped and unit.is_empty():
+            index += 1
         elif char in ";&\n(" or pair == "||" or char == ")":
+            before = len(found)
             unit.finish(found)
+            if char == "&" and pair != "&&" and len(found) > before:
+                found[-1] = found[-1]._replace(background=True)
             unit = _Unit()
             index += 2 if pair in ("&&", "||") else 1
             depth = max(depth + (char == "(") - (char == ")"), 0)
@@ -254,6 +263,15 @@ def _parse(text, index, closer):
 
 def commands(command):
     return _parse(executable_text(command), 0, None)[0]
+
+
+def structure_commands(command):
+    text = command or ""
+    out = list(executable_text(text))
+    single, _, _ = _walk(text)
+    for start, end in single:
+        _blank(out, start, end)
+    return _parse("".join(out), 0, None)[0]
 
 
 def strip_prefixes(argv):
