@@ -44,5 +44,30 @@ check "--force keeps an edited config.json" grep -q edited "$home/config.json"
 check "--force keeps existing runs" test -d "$home/runs/keep"
 check "the installer never touched a crontab" test ! -e "$tmp/crontab-calls"
 
+user="$tmp/user"
+mkdir -p "$user/docs" "$user/bin"
+printf 'mine' >"$user/docs/notes.md"
+printf 'mine' >"$user/bin/tool"
+printf 'mine' >"$user/README.md"
+untouched() { [ "$(cat "$user/docs/notes.md" "$user/bin/tool" "$user/README.md")" = "mine""mine""mine" ]; }
+check "a non-empty target that is not a retro install is refused" exit_is 3 "$installer" --harness claude-code --target "$user"
+check "the refusal says nothing was changed" has "nothing was changed"
+check "the user's files survive" untouched
+check "--force does not override that refusal" exit_is 3 "$installer" --harness claude-code --target "$user" --force
+check "the user's files survive --force" untouched
+check "nothing was staged into the user's directory" test ! -e "$user/retro"
+
+fake_home="$tmp/fakehome"
+mkdir -p "$fake_home/docs"
+printf 'mine' >"$fake_home/docs/notes.md"
+check "--target \$HOME is refused" exit_is 2 env HOME="$fake_home" "$installer" --harness claude-code --target "$fake_home" --force
+check "HARNESS_RETRO_HOME=\$HOME is refused" exit_is 2 env HOME="$fake_home" HARNESS_RETRO_HOME="$fake_home" "$installer" --harness claude-code --force
+ln -s "$fake_home" "$tmp/link"
+check "a symlink to \$HOME is refused" exit_is 2 env HOME="$fake_home" "$installer" --harness claude-code --target "$tmp/link"
+check "/ is refused" exit_is 2 env HOME="$fake_home" "$installer" --harness claude-code --target / --force
+check "the home directory's files survive" test "$(cat "$fake_home/docs/notes.md")" = mine
+check "no retro was staged into the home directory" test ! -e "$fake_home/retro"
+check "an empty existing directory is accepted" exit_is 0 env HOME="$fake_home" "$installer" --harness claude-code --target "$tmp/emptydir-$$"
+
 printf '\n%d passed, %d failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

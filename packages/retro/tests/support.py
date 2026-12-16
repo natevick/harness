@@ -32,6 +32,13 @@ def human(epoch, text):
                        "message": {"role": "user", "content": text}})
 
 
+def human_blocks(epoch, texts, **extra):
+    record = {"type": "user", "timestamp": stamp(epoch), "message": {
+        "role": "user", "content": [{"type": "text", "text": t} for t in texts]}}
+    record.update(extra)
+    return json.dumps(record)
+
+
 def assistant(epoch, tools=0, text=None, model="demo-model"):
     blocks = [{"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {}}
               for i in range(tools)]
@@ -111,6 +118,14 @@ class Workspace(unittest.TestCase):
 
     def manifest(self, outdir):
         return json.loads((outdir / "manifest.json").read_text())
+
+    def locked_dir(self, name="locked"):
+        path = self.transcripts / name
+        path.mkdir()
+        (path / "x.jsonl").write_text("{}\n")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o755)
+        return path
 
     def seed_sessions(self, count=6, start=None):
         for i in range(count):

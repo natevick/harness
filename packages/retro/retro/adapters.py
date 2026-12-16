@@ -1,5 +1,7 @@
 import datetime as dt
 import json
+import os
+import pathlib
 import re
 
 NOT_HUMAN = re.compile(
@@ -10,6 +12,7 @@ NOT_HUMAN = re.compile(
     r"|^This session is being continued"
     r"|^API Error"
     r"|^<")
+GENUINE_SOURCES = ("typed", "queued", "suggestion_accepted", "sdk", None)
 COMMAND = re.compile(r"<command-name>(/[a-z][a-z-]*)</command-name>")
 
 
@@ -48,6 +51,32 @@ def is_user_turn(rec):
     return True
 
 
+def user_parts(content):
+    if isinstance(content, str):
+        return [content.strip()] if content.strip() else []
+    if not isinstance(content, list):
+        return []
+    return [b["text"].strip() for b in content
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            and b["text"].strip()]
+
+
+def genuine_origin(rec):
+    origin = rec.get("origin")
+    if isinstance(origin, dict) and origin.get("kind"):
+        return origin["kind"] == "human" and rec.get("promptSource") in GENUINE_SOURCES
+    return True
+
+
+def classify_user(rec):
+    parts = user_parts((rec.get("message") or {}).get("content"))
+    kept = [p for p in parts if not NOT_HUMAN.search(p)]
+    meta = rec.get("isMeta") or rec.get("isCompactSummary") or not genuine_origin(rec)
+    if kept and not meta:
+        return "human", " ".join(kept)
+    return "synthetic", " ".join(parts)
+
+
 def epoch_of(stamp):
     if not isinstance(stamp, str):
         return None
@@ -74,10 +103,15 @@ class ClaudeCode:
     name = "claude-code"
 
     def files(self, root):
-        main, sub = [], []
-        for path in sorted(root.rglob("*.jsonl")):
-            (sub if "subagents" in path.parts[len(root.parts):] else main).append(path)
-        return main, sub
+        main, sub, errors = [], [], []
+        for dirpath, dirnames, filenames in os.walk(
+                root, onerror=lambda exc: errors.append(f"{exc.filename}: {exc.strerror}")):
+            dirnames.sort()
+            for name in sorted(filenames):
+                path = pathlib.Path(dirpath) / name
+                if name.endswith(".jsonl"):
+                    (sub if "subagents" in path.parts[len(root.parts):] else main).append(path)
+        return sorted(main), sorted(sub), errors
 
     def events(self, path):
         with open(path, errors="replace") as handle:
@@ -95,8 +129,7 @@ class ClaudeCode:
         role = {"assistant": "assistant", "system": "system"}.get(rec.get("type"), "other")
         text = ""
         if is_user_turn(rec):
-            text = joined(texts(message.get("content")))
-            role = "synthetic" if NOT_HUMAN.search(text) or not text else "human"
+            role, text = classify_user(rec)
         tool_uses, tool_results = [], []
         for block in blocks(rec):
             if block.get("type") == "tool_use":

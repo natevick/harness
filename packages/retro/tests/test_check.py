@@ -83,9 +83,53 @@ class RunShapeTest(CheckCase):
     def test_missing_cluster_reports_fail_the_run(self):
         outdir = self.run_collect()
         self.finish(outdir, report=False)
-        self.assertFails(self.verdict(), "0 of 1 cluster reports were written")
+        self.assertFails(self.verdict(), "no cluster report from cluster A")
         (outdir / "A-demo.md").write_text("too short")
-        self.assertFails(self.verdict(), "0 of 1 cluster reports were written")
+        self.assertFails(self.verdict(), "no cluster report from cluster A")
+
+    def test_two_reports_from_one_cluster_do_not_cover_another(self):
+        self.seed_sessions(3)
+        outdir = self.run_collect(cfg=self.config(limits={"cluster_size": 2}))
+        self.finish(outdir)
+        (outdir / "A-second.md").write_text("finding " * 200)
+        self.assertFails(self.verdict(cfg=self.config(limits={"cluster_size": 2})),
+                         "no cluster report from cluster B")
+
+
+class ManifestTrustTest(CheckCase):
+    def edit_manifest(self, outdir, **changes):
+        data = runs.read_manifest(outdir)
+        data.update(changes)
+        (outdir / "manifest.json").write_text(json.dumps(data))
+
+    def test_a_manifest_the_agent_session_edited_is_refused(self):
+        outdir = self.run_collect()
+        self.finish(outdir)
+        self.assertTrue(self.verdict()["ok"])
+        self.edit_manifest(outdir, alert_known_reasons=[])
+        self.assertFails(self.verdict(), "differs from what the collector wrote")
+
+    def test_an_edit_that_hides_a_finding_cannot_flip_alert_no_to_a_pass(self):
+        outdir = self.run_collect(cfg=self.config(job_logs={"dir": str(self.base / "absent")}))
+        self.finish(outdir)
+        self.edit_manifest(outdir, alert_known_reasons=[])
+        cfg = self.config(job_logs={"dir": str(self.base / "absent")})
+        self.assertFails(self.verdict(cfg=cfg), "differs from what the collector wrote")
+
+    def test_the_driver_style_in_memory_digest_wins_over_the_state_file(self):
+        outdir = self.run_collect()
+        self.finish(outdir)
+        good = runs.manifest_digest(outdir)
+        self.edit_manifest(outdir, kind="daily")
+        runs.record_digest(self.config(), outdir)
+        self.assertFails(check.check(self.config(), "NO_ALERT", self.job_start, None, good),
+                         "differs from what the collector wrote")
+
+    def test_a_missing_recorded_digest_fails_closed(self):
+        outdir = self.run_collect()
+        self.finish(outdir)
+        runs.digest_file(self.config(), outdir).unlink()
+        self.assertFails(self.verdict(), "no digest was recorded")
 
 
 class SynthesisTest(CheckCase):
@@ -98,6 +142,11 @@ class SynthesisTest(CheckCase):
         outdir = self.run_collect("weekly")
         self.finish(outdir, synthesis="week " * 200)
         self.assertFails(self.verdict("headline"), "has no 'Pre-registered expectations")
+
+    def test_the_pre_registration_heading_with_no_rows_is_not_a_pre_registration(self):
+        outdir = self.run_collect("weekly")
+        self.finish(outdir, synthesis="week " * 200 + "\n## Pre-registered expectations for next retro\n")
+        self.assertFails(self.verdict("headline"), "at least one expectation row")
 
     def test_a_daily_run_must_carry_the_board_summary_line(self):
         self.finished_run("2026-02-22", support.END - 8 * support.DAY,
@@ -198,6 +247,7 @@ class SourceSectionTest(CheckCase):
         data = runs.read_manifest(outdir)
         del data["sources"]["pr_feedback"]
         (outdir / "manifest.json").write_text(json.dumps(data))
+        runs.record_digest(self.config(), outdir)
         self.assertFails(self.verdict(), "no sources.pr_feedback entry")
 
     def test_the_section_body_stops_at_the_next_heading(self):

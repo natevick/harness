@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 
 import support
@@ -60,8 +61,17 @@ class AdapterTest(support.Workspace):
     def test_files_split_sessions_from_subagent_logs(self):
         self.session("a", ["{}"])
         self.session("b", ["{}"], folder=self.transcripts / "a" / "subagents")
-        main, sub = adapters.ClaudeCode().files(self.base / "transcripts")
-        self.assertEqual(([p.stem for p in main], [p.stem for p in sub]), (["a"], ["b"]))
+        main, sub, errors = adapters.ClaudeCode().files(self.base / "transcripts")
+        self.assertEqual(([p.stem for p in main], [p.stem for p in sub], errors),
+                         (["a"], ["b"], []))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads anything")
+    def test_an_unreadable_subdirectory_is_reported_not_skipped(self):
+        self.locked_dir()
+        self.session("a", ["{}"])
+        _, _, errors = adapters.ClaudeCode().files(self.base / "transcripts")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("locked", errors[0])
 
     def test_slash_commands_are_read_from_user_records(self):
         event = adapters.ClaudeCode().event(support.human(
@@ -72,6 +82,52 @@ class AdapterTest(support.Workspace):
         event = adapters.ClaudeCode().event(support.tool_error(support.END, "t3", "no such file"))
         self.assertEqual(event["tool_results"], [{"id": "t3", "is_error": True,
                                                   "text": "no such file"}])
+
+
+class TurnSplitTest(unittest.TestCase):
+    def classify(self, line):
+        event = adapters.ClaudeCode().event(line)
+        return event["role"], event["text"]
+
+    def test_list_form_synthetic_blocks_are_not_operator_messages(self):
+        for text in ("[Request interrupted by user]", "Caveat: The messages below were x",
+                     "This session is being continued from a previous one",
+                     "<system-reminder>reminder</system-reminder>"):
+            line = support.human_blocks(support.END, [text])
+            self.assertEqual(self.classify(line)[0], "synthetic", text)
+
+    def test_a_typed_block_beside_a_reminder_is_a_human_turn_without_the_reminder(self):
+        line = support.human_blocks(support.END, ["<system-reminder>r</system-reminder>",
+                                                  "please check the parser"])
+        self.assertEqual(self.classify(line), ("human", "please check the parser"))
+
+    def test_the_block_type_key_never_leaks_into_the_text(self):
+        line = support.human_blocks(support.END, ["a typed question about the build"])
+        self.assertEqual(self.classify(line), ("human", "a typed question about the build"))
+
+    def test_meta_and_summary_records_are_synthetic_even_when_the_text_looks_typed(self):
+        for extra in ({"isMeta": True}, {"isCompactSummary": True}):
+            line = support.human_blocks(support.END, ["please check the parser"], **extra)
+            self.assertEqual(self.classify(line)[0], "synthetic", extra)
+
+    def test_origin_decides_when_the_transcript_records_it(self):
+        typed = {"origin": {"kind": "human"}, "promptSource": "typed"}
+        hook = {"origin": {"kind": "human"}, "promptSource": "hook"}
+        other = {"origin": {"kind": "task-notification"}}
+        roles = [self.classify(support.human_blocks(support.END, ["please check it"], **e))[0]
+                 for e in (typed, hook, other)]
+        self.assertEqual(roles, ["human", "synthetic", "synthetic"])
+
+    def test_tool_results_and_images_are_not_turns_at_all(self):
+        self.assertEqual(self.classify(support.tool_error(support.END))[0], "other")
+
+    def test_a_session_of_mostly_synthetic_records_counts_only_the_typed_turns(self):
+        records = [support.human_blocks(support.END + i, ["<system-reminder>x</system-reminder>"])
+                   for i in range(5)]
+        records += [support.human_blocks(support.END + 9, ["please check the parser"], isMeta=True),
+                    support.human_blocks(support.END + 10, ["a real question here"])]
+        humans = [adapters.ClaudeCode().event(r)["role"] for r in records].count("human")
+        self.assertEqual(humans, 1)
 
 
 class CliTest(support.Workspace):

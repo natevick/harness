@@ -1,4 +1,4 @@
-{"type": "user", "timestamp": "2026-03-02T03:00:00Z", "uuid": "2026-03-02T03:00:00Z", "message": {"role": "user", "content": "You are the scheduled `nightly-report` role. Produce the report."}}
+{"type": "user", "timestamp": "2026-03-02T03:00:00Z", "uuid": "2026-03-02T03:00:00Z", "message": {"role": "user", "content": "[unattended] nightly report job. Produce the report."}}
 {"type": "assistant", "timestamp": "2026-03-02T03:01:00Z", "message": {"role": "assistant", "model": "demo-model-large", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "python3 report.py"}}]}}
 {"type": "user", "timestamp": "2026-03-02T03:02:00Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "Traceback (most recent call last): KeyError"}]}}
 {"type": "assistant", "timestamp": "2026-03-02T03:03:00Z", "message": {"role": "assistant", "model": "demo-model-large", "content": [{"type": "text", "text": "report failed"}]}}

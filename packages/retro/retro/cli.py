@@ -30,6 +30,7 @@ def build_parser():
     checker = sub.add_parser("check")
     checker.add_argument("--job-start", type=float, required=True)
     checker.add_argument("--job-end", type=float, default=None)
+    checker.add_argument("--manifest-sha256", default=None)
     sub.add_parser("self-test")
     adjudicate = sub.add_parser("adjudicate")
     adjudicate.add_argument("--date", required=True)
@@ -51,7 +52,8 @@ def dispatch(args, cfg):
     if args.command == "run":
         return driver.drive(cfg, args)
     if args.command == "check":
-        verdict = check.check(cfg, sys.stdin.read(), args.job_start, args.job_end)
+        verdict = check.check(cfg, sys.stdin.read(), args.job_start, args.job_end,
+                              args.manifest_sha256)
         print(verdict["message"])
         if verdict["ok"]:
             print(f"RUN_DIR={verdict['run_dir']}")

@@ -7,6 +7,12 @@ TOOL_RESULT = ('{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"ro
                '"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"boom"}]}}')
 HOOK_OUTPUT = ('{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user",'
                '"content":"PreToolUse:Bash hook additional context: stop"}}')
+LIST_REMINDER = ('{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user",'
+                 '"content":[{"type":"text","text":"<system-reminder>x</system-reminder>"}]}}')
+LIST_TYPED = ('{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user",'
+              '"content":[{"type":"text","text":"please check the parser"}]}}')
+META_TYPED = ('{"type":"user","isMeta":true,"timestamp":"2026-01-01T00:00:00Z","message":'
+              '{"role":"user","content":"please check the parser"}}')
 ASSISTANT = ('{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant",'
              '"content":[{"type":"text","text":"the MARKER-X guard now covers this"}]}}')
 SYSTEM = '{"type":"system","timestamp":"2026-01-01T00:00:00Z","content":"MARKER-X fired"}'
@@ -24,9 +30,11 @@ def adapter_cases(failures):
     adapter = adapters.ClaudeCode()
     roles = {name: adapter.event(line)["role"] for name, line in
              (("human", HUMAN), ("result", TOOL_RESULT), ("hook", HOOK_OUTPUT),
-              ("assistant", ASSISTANT), ("junk", "not json"))}
+              ("assistant", ASSISTANT), ("junk", "not json"), ("list_reminder", LIST_REMINDER),
+              ("list_typed", LIST_TYPED), ("meta", META_TYPED))}
     expected = {"human": "human", "result": "other", "hook": "synthetic",
-                "assistant": "assistant", "junk": "other"}
+                "assistant": "assistant", "junk": "other", "list_reminder": "synthetic",
+                "list_typed": "human", "meta": "synthetic"}
     failures.extend(f"adapter role for {k} was {roles[k]}, wanted {v}"
                     for k, v in expected.items() if roles[k] != v)
     if adapter.event("not json")["when"] is not None:
@@ -46,7 +54,7 @@ def marker_cases(failures):
 
 
 def log_cases(failures):
-    cases = {"[t] === end (updated=1 failed=0)": False, "Traceback (most recent call last)": True,
+    cases = {"[t] end: failed=0": False, "Traceback (most recent call last)": True,
              "exit code 0": False, "exit code 2": True}
     failures.extend(f"is_failure_line({line!r}) was not {want}"
                     for line, want in cases.items() if joblogs.is_failure_line(line) is not want)

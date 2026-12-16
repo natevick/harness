@@ -8,7 +8,7 @@
   "timezone": "UTC",
   "weekly_day": "sunday",
   "own_run_marker": "harness-retro-run",
-  "unattended_prompt_regex": "scheduled `[\\w-]+` role",
+  "unattended_prompt_regex": "^\\[unattended\\]",
   "job_logs": {
     "dir": null,
     "glob": "*.log"

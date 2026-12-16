@@ -49,12 +49,25 @@ if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 
   exit 2
 fi
 
-if [ -e "$home_dir/retro" ] && [ "$force" -ne 1 ]; then
-  printf '%s already holds a retro install; pass --force to replace the code\n' "$home_dir" >&2
-  exit 3
+mkdir -p "$home_dir"
+real_home="$(cd "$home_dir" && pwd -P)"
+if [ "$real_home" = "/" ] || [ "$real_home" = "$(cd "$HOME" && pwd -P)" ]; then
+  printf 'refusing %s: it is / or your home directory; pass a dedicated --target\n' "$real_home" >&2
+  exit 2
+fi
+home_dir="$real_home"
+
+if [ -n "$(ls -A "$home_dir")" ]; then
+  if [ ! -f "$home_dir/retro/cli.py" ]; then
+    printf '%s is not empty and is not a retro install; nothing was changed\n' "$home_dir" >&2
+    exit 3
+  fi
+  if [ "$force" -ne 1 ]; then
+    printf '%s already holds a retro install; pass --force to replace the code\n' "$home_dir" >&2
+    exit 3
+  fi
 fi
 
-mkdir -p "$home_dir"
 rm -rf "${home_dir:?}/bin" "${home_dir:?}/retro" "${home_dir:?}/templates" "${home_dir:?}/docs"
 cp -R "$here/bin" "$here/retro" "$here/templates" "$here/docs" "$home_dir/"
 cp "$here/README.md" "$home_dir/README.md"

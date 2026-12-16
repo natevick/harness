@@ -31,14 +31,14 @@ def source_context(cfg, adapter, start, end, scan_result, extra):
     return ctx
 
 
-def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra):
+def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra, drift):
     week_start = end - cfg.limits.max_window_days * 86400
     if start <= week_start:
         wsessions, wmetrics = scan_result["sessions"], dict(metrics)
     else:
         wscan = sessions.scan(adapter, pathlib.Path(cfg.transcripts.root), week_start, end, cfg)
         wcuts = sessions.cross_cuts(wscan["sessions"], wscan["subagent_logs"], cfg)
-        wmetrics = sessions.session_metrics(wscan["sessions"], wcuts, cfg)
+        wmetrics = sessions.session_metrics(wscan["sessions"], wcuts, cfg, drift)
         wresults = sources.run_sources(
             source_context(cfg, adapter, week_start, end, wscan, extra),
             names=sources.WEEKLY_RECOUNT)
@@ -46,8 +46,9 @@ def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra):
             wmetrics.update(wresults.get(name, result)["metrics"])
         wsessions = wscan["sessions"]
     wmetrics["transcripts_in_window"] = len(wsessions)
+    unreadable = [] if start <= week_start else wscan["unreadable"]
     return {"start": iso(week_start), "end": iso(end), "transcripts": len(wsessions),
-            "recounted_in_code": True}, wmetrics
+            "recounted_in_code": True, "unreadable": unreadable}, wmetrics
 
 
 def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra=None):
@@ -64,13 +65,18 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
     run_gate = gate.run_gate(cfg, scan_result, clusters, eligible, unread, files_recent,
                              end - start)
     results = sources.run_sources(source_context(cfg, adapter, start, end, scan_result, extra))
-    metrics = sessions.session_metrics(scan_result["sessions"], cuts, cfg)
+    drift = sessions.marker_drift(cfg)
+    metrics = sessions.session_metrics(scan_result["sessions"], cuts, cfg, drift)
     metrics.update(sources.merged_metrics(results))
     metrics["transcripts_in_window"] = run_gate["transcripts_in_window"]
     week, scored_metrics = None, metrics
     if kind == "weekly":
         week, scored_metrics = weekly_view(cfg, adapter, start, end, scan_result, metrics,
-                                           results, extra)
+                                           results, extra, drift)
+        if week["unreadable"]:
+            run_gate["ok"] = False
+            run_gate["reasons"].append("transcript files in the 7-day recount could not be read: "
+                                       + "; ".join(week["unreadable"][:5]))
     for key in ("coverage_pct", "interactive_unread"):
         scored_metrics[key] = run_gate[key]
     previous = runs.read_previous(cfg, this_date, outdir, scored_metrics, kind)
@@ -84,7 +90,6 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
     history_path = pathlib.Path(cfg.state_dir) / HISTORY_FILE
     kill = gate.kill_rule(gate.read_history(history_path), cfg.limits.kill_after_empty_weeks,
                           pending if kind == "weekly" else None)
-    drift = sessions.marker_drift(cfg)
     alert_reasons = (["window_capped"] if window_source.startswith("capped at") else []) \
         + sources.alert_reasons(results) \
         + (["marker_drift"] if drift["drifted"] or drift["unverified"] else [])
@@ -108,6 +113,7 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
         for name, text in result["files"].items():
             (outdir / name).write_text(text)
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
+    runs.record_digest(cfg, outdir)
     (outdir / "BRIEF.md").write_text(
         render_brief(TEMPLATES / "cluster-brief.md", outdir, start, end, manifest_path))
     report(manifest, verdicts, stale, kill, cfg)

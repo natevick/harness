@@ -33,16 +33,16 @@ retro run
 ./install.sh --harness claude-code --skip-guardrails --with-retro   # same, from the repo root
 ```
 
-The installer stages `bin/`, `retro/`, `templates/` and `docs/`, writes `config.json` from the example if there is none, and prints the schedule line. It never edits a crontab, agent instructions, settings or hooks. `--force` replaces the code and keeps `config.json`, `runs/` and `state/`. Flags: `--harness`, `--target` (or `$HARNESS_RETRO_HOME`), `--force`, `-h`.
+The installer stages `bin/`, `retro/`, `templates/` and `docs/`, writes `config.json` from the example if there is none, and prints the schedule line. It never edits a crontab, agent instructions, settings or hooks. An empty or missing target is fine. A target that holds anything else is refused, with or without `--force`; `--force` only replaces an existing retro install (code only, keeping `config.json`, `runs/` and `state/`). `/` and your home directory are always refused. Flags: `--harness`, `--target` (or `$HARNESS_RETRO_HOME`), `--force`, `-h`.
 
 ## Use
 
 ```sh
-retro --config ~/.harness/retro/config.json self-test
-retro --config ~/.harness/retro/config.json collect --dry-run
-retro --config ~/.harness/retro/config.json run
-retro --config ~/.harness/retro/config.json adjudicate --date 2026-03-01 --empty-weeks 1
-retro --config ~/.harness/retro/config.json renew
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json self-test
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json collect --dry-run
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json run
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json adjudicate --date 2026-03-01 --empty-weeks 1
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json renew
 ```
 
 Runnable offline example with synthetic transcripts and a fake `gh`: `bash packages/retro/example/run.sh`.
@@ -66,7 +66,7 @@ One JSON file; unknown keys and wrong types are errors, so a typo cannot silentl
 
 ## Adding a harness
 
-An adapter is a class with a `name`, `files(root) -> (sessions, subagent_logs)` and `events(path)`, registered in `retro/adapters.py`. `events` yields one dict per record:
+An adapter is a class with a `name`, `files(root) -> (sessions, subagent_logs, errors)`, where `errors` lists directories that could not be read and `events(path)`, registered in `retro/adapters.py`. `events` yields one dict per record:
 
 ```text
 when        epoch seconds, or None when the record has no parseable timestamp
@@ -79,7 +79,7 @@ tool_uses   [{id, name}]
 tool_results [{id, is_error, text}]
 ```
 
-`human` is a real prompt from a person; `synthetic` is a user-role record that is not (hook output, an interrupt, a summary). Getting that split wrong inflates every correction count, so the self-test pins it for the shipped adapter and a new adapter should ship the same two-sided fixtures.
+`human` is a real prompt from a person; `synthetic` is a user-role record that is not (hook output, an interrupt, a summary). Getting that split wrong inflates every correction count, so the self-test pins it for the shipped adapter and a new adapter should ship the same two-sided fixtures. List-form content is read block by block, so a typed block next to a reminder block is one human turn and a record flagged `isMeta` or `isCompactSummary` is never one.
 
 ## Adding a measure
 

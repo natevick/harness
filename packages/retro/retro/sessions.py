@@ -41,7 +41,7 @@ def marker_drift(cfg):
 def new_facts(path):
     return {
         "session": path.stem, "path": str(path), "project": path.parent.name,
-        "records_in_window": 0, "records_without_timestamp": 0, "records_timestamped": 0,
+        "records_in_window": 0, "records_recognised": 0, "records_without_timestamp": 0, "records_timestamped": 0,
         "first_record": None, "last_record": None, "tool_calls": 0, "agent_spawns": 0,
         "tool_errors": 0, "human_turns": 0, "operator_messages": 0, "origin": "interactive",
         "models": collections.Counter(), "tools": collections.Counter(),
@@ -66,7 +66,7 @@ def tally_event(facts, event, cfg, tool_names):
         facts["tool_errors"] += 1
         facts["errors_by_tool"][name] += 1
         if len(facts["error_samples"]) < 5:
-            facts["error_samples"].append({"tool": name, "text": result["text"][:200]})
+            facts["error_samples"].append({"tool": name, "chars": len(result["text"])})
     if event["role"] != "assistant":
         for name, needle in cfg.markers.items():
             if needle in event["raw"]:
@@ -86,6 +86,8 @@ def scan_session(adapter, path, start, end, cfg):
         if not start <= when < end:
             continue
         facts["records_in_window"] += 1
+        if event["role"] != "other" or event["tool_results"] or event["tool_uses"]:
+            facts["records_recognised"] += 1
         facts["first_record"] = when if facts["first_record"] is None else min(
             facts["first_record"], when)
         facts["last_record"] = when if facts["last_record"] is None else max(
@@ -121,9 +123,9 @@ def mtime_in(path, start, end):
 
 
 def scan(adapter, root, start, end, cfg):
-    main, sub = adapter.files(root)
-    sessions, own_run, unreadable = [], [], []
-    dropped = timestamped = 0
+    main, sub, walk_errors = adapter.files(root)
+    sessions, own_run, unreadable = [], [], list(walk_errors)
+    dropped = timestamped = in_window = recognised = 0
     for path in main:
         if not mtime_in(path, start, float("inf")):
             continue
@@ -133,13 +135,16 @@ def scan(adapter, root, start, end, cfg):
             unreadable.append(f"{path.name}: {exc.strerror}")
             continue
         dropped += facts["records_without_timestamp"]
+        in_window += facts["records_in_window"]
+        recognised += facts["records_recognised"]
         timestamped += facts["records_timestamped"]
         if facts["records_in_window"] == 0:
             continue
         (own_run if facts["is_own_run"] else sessions).append(facts)
     return {"sessions": sessions, "own_run": own_run,
             "subagent_logs": [p for p in sub if mtime_in(p, start, float("inf"))],
-            "dropped": dropped, "timestamped": timestamped, "unreadable": unreadable}
+            "dropped": dropped, "timestamped": timestamped, "unreadable": unreadable,
+            "in_window": in_window, "recognised": recognised}
 
 
 def is_own_run_file(path, cfg):
@@ -153,8 +158,8 @@ def is_own_run_file(path, cfg):
 def recent_files(adapter, root, since, cfg):
     if not root.is_dir():
         return 0
-    main, sub = adapter.files(root)
-    return sum(1 for p in main + sub if mtime_in(p, since, float("inf"))
+    main = adapter.files(root)[0]
+    return sum(1 for p in main if mtime_in(p, since, float("inf"))
                and not is_own_run_file(p, cfg))
 
 
@@ -184,7 +189,7 @@ def cross_cuts(sessions, subagent_logs, cfg):
     }
 
 
-def session_metrics(sessions, cuts, cfg):
+def session_metrics(sessions, cuts, cfg, drift):
     metrics = {
         "sessions_in_window": len(sessions),
         "tool_calls": sum(s["tool_calls"] for s in sessions),
@@ -197,8 +202,9 @@ def session_metrics(sessions, cuts, cfg):
     for family in cfg.model_families:
         metrics[f"model_calls_{family}"] = sum(
             v for k, v in cuts["model_calls"].items() if family in k.lower())
+    unverifiable = bool(drift["unverified"])
     for name, fires in cuts["marker_fires"].items():
-        metrics[f"marker_{name}"] = fires
+        metrics[f"marker_{name}"] = -1 if unverifiable or name in drift["drifted"] else fires
     return metrics
 
 

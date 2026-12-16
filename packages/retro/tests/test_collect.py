@@ -20,6 +20,20 @@ class CollectTest(support.Workspace):
         self.assertEqual(metrics["operator_messages"], 3)
         self.assertEqual(metrics["transcripts_in_window"], 2)
 
+    def test_synthetic_list_form_records_do_not_inflate_the_operator_count(self):
+        lines = [human(END - 7200, "please fix the parser"),
+                 support.human_blocks(END - 7190, ["<system-reminder>r</system-reminder>"]),
+                 support.human_blocks(END - 7180, ["[Request interrupted by user]"]),
+                 support.human_blocks(END - 7170, ["injected context"], isMeta=True),
+                 support.human_blocks(END - 7160, ["no, that is wrong"]),
+                 assistant(END - 7150, tools=6)]
+        self.session("a", lines)
+        _, outdir = self.collect(self.config())
+        manifest = self.manifest(outdir)
+        self.assertEqual(manifest["metrics"]["operator_messages"], 2)
+        self.assertEqual(manifest["cross_cuts"]["operator_by_session"][0]["first"],
+                         "please fix the parser")
+
     def test_own_run_is_excluded(self):
         self.session("a", busy_session(END - 7200))
         self.session("own", busy_session(END - 3600, prompt="a harness-retro-run session"))
@@ -29,10 +43,10 @@ class CollectTest(support.Workspace):
         self.assertEqual(manifest["metrics"]["transcripts_in_window"], 1)
 
     def test_unattended_prompt_does_not_count_as_an_operator_message(self):
-        lines = [human(END - 7200, "You are the scheduled `nightly` role."),
+        lines = [human(END - 7200, "[unattended] nightly job."),
                  assistant(END - 7190, tools=1), tool_error(END - 7180)]
         self.session("job", lines)
-        _, outdir = self.collect(self.config(unattended_prompt_regex="scheduled `[\\w-]+` role"))
+        _, outdir = self.collect(self.config(unattended_prompt_regex=r"^\[unattended\]"))
         manifest = self.manifest(outdir)
         self.assertEqual(manifest["metrics"]["operator_messages"], 0)
         self.assertEqual(manifest["run_gate"]["unattended_sessions"], 1)
@@ -139,6 +153,45 @@ class GateTest(support.Workspace):
         self.assertEqual(code, 3)
         self.assertIn("could not be read", reasons[-1])
 
+    def test_an_unknown_transcript_format_is_did_not_run_not_a_calm_day(self):
+        renamed = [line.replace('"type"', '"kind"').replace('"role"', '"who"')
+                   for line in busy_session(END - 7200)]
+        for i in range(6):
+            self.session(f"s{i}", renamed)
+        code, reasons = self.reasons()
+        self.assertEqual(code, 3)
+        self.assertIn("transcript format changed", reasons[0])
+
+    def test_a_recognised_format_with_an_unknown_record_mixed_in_still_runs(self):
+        self.session("a", busy_session(END - 7200) + ['{"kind": "novel", "timestamp": "2026-03-02T07:00:00Z"}'])
+        self.assertEqual(self.reasons()[0], 0)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads anything")
+    def test_an_unreadable_project_directory_is_did_not_run(self):
+        self.seed_sessions(2)
+        self.locked_dir()
+        code, reasons = self.reasons()
+        self.assertEqual(code, 3)
+        self.assertIn("locked", reasons[-1])
+
+    def test_the_retros_own_reader_logs_do_not_keep_the_blind_gate_quiet(self):
+        self.session("own", busy_session(END - 3600, prompt="a harness-retro-run session"))
+        self.session("agent-1", [assistant(END - 3500, tools=1)],
+                     folder=self.transcripts / "own" / "subagents")
+        code, reasons = self.reasons()
+        self.assertEqual(code, 3)
+        self.assertIn("blind", reasons[0])
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads anything")
+    def test_a_file_unreadable_only_to_the_weekly_recount_is_did_not_run(self):
+        self.seed_sessions(2)
+        hidden = self.session("old", busy_session(END - 3 * DAY), mtime=END - 3 * DAY)
+        hidden.chmod(0)
+        self.addCleanup(hidden.chmod, 0o644)
+        code, outdir = self.collect(self.config(), kind="weekly", days=1)
+        self.assertEqual(code, 3)
+        self.assertIn("7-day recount", self.manifest(outdir)["run_gate"]["reasons"][-1])
+
     def test_a_quiet_window_is_a_legitimate_run(self):
         self.session("old", busy_session(END - 3 * DAY), mtime=END - 3600)
         code, outdir = self.collect(self.config())
@@ -189,6 +242,25 @@ class JobLogTest(support.Workspace):
         self.assertEqual(manifest["sources"]["job_logs"]["status"], "UNMEASURED")
         self.assertIn("job_logs_unmeasured", manifest["alert_known_reasons"])
 
+    def test_a_directory_with_no_matching_log_is_unmeasured_not_zero(self):
+        self.seed_sessions(1)
+        empty = self.base / "logs"
+        empty.mkdir()
+        (empty / "notes.txt").write_text("x")
+        _, outdir = self.collect(self.config(job_logs={"dir": str(empty)}))
+        manifest = self.manifest(outdir)
+        self.assertEqual(manifest["sources"]["job_logs"]["status"], "UNMEASURED")
+        self.assertEqual(manifest["metrics"]["job_log_command_not_found"], -1)
+        self.assertIn("job_logs_unmeasured", manifest["alert_known_reasons"])
+
+    def test_logs_that_stopped_being_written_are_unmeasured_not_zero(self):
+        self.seed_sessions(1)
+        cfg = self.logs(["[2026-03-02 08:00:00] ok"])
+        stale = next((self.base / "logs").glob("*.log"))
+        os.utime(stale, (END - 30 * DAY, END - 30 * DAY))
+        _, outdir = self.collect(cfg)
+        self.assertEqual(self.manifest(outdir)["sources"]["job_logs"]["status"], "UNMEASURED")
+
     def test_an_unconfigured_source_is_disabled_and_scores_unmeasured(self):
         self.seed_sessions(1)
         _, outdir = self.collect(self.config())
@@ -223,6 +295,20 @@ class MarkerTest(support.Workspace):
         manifest = self.marked()
         self.assertIsNotNone(manifest["marker_drift"]["unverified"])
         self.assertIn("marker_drift", manifest["alert_known_reasons"])
+
+    def test_a_drifted_or_unverifiable_marker_metric_is_minus_one_so_a_pass_cannot_happen(self):
+        drifted = self.marked("echo something else")["metrics"]["marker_x"]
+        self.assertEqual(drifted, -1)
+
+    def test_an_expectation_on_a_drifted_marker_scores_unmeasured(self):
+        self.finished_run("2026-02-22", END - 8 * DAY, synthesis=(
+            "## Pre-registered expectations for next retro\n- T1 · `marker_x` `== 0` — gone\n"))
+        manifest = self.marked("echo something else", kind="weekly")
+        results = manifest["previous_retro"]["expectations"]["results"]
+        self.assertEqual([r["verdict"] for r in results], ["UNMEASURED"])
+
+    def test_the_marker_metric_without_a_drift_is_the_real_count(self):
+        self.assertEqual(self.marked("echo GUARD-X")["metrics"]["marker_x"], 1)
 
     def test_a_verified_marker_does_not_alert(self):
         self.assertNotIn("marker_drift", self.marked("echo GUARD-X")["alert_known_reasons"])

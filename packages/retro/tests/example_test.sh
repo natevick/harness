@@ -27,6 +27,7 @@ fi
 expect "the self-test ran" "self-test passed"
 expect "the collector made real calls through the fake gh" "gh calls made by the collector: 4"
 expect "the run was collected" "source pr_feedback MEASURED"
+expect "synthetic list-form records are not counted as operator messages" "'operator_messages': 3"
 expect "the guard marker fired and has not drifted" "marker drift: []"
 expect "the retros own session was excluded" "own run excluded: ['retro-itself']"
 expect "a run with no synthesis is refused" "SYNTHESIS.md missing"

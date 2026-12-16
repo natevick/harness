@@ -66,6 +66,10 @@ def collect(ctx):
             count_file(path, ctx["start"], ctx["end"], cfg, totals)
         except OSError as exc:
             reasons.append(f"{path.name}: {exc.strerror}")
+    if scanned == 0 and not reasons:
+        return unmeasured(f"no log under {root} matched {cfg.job_logs.glob!r} and was modified "
+                          "since the window start: a job that stopped writing logs is not zero "
+                          "failures")
     if reasons:
         return {**unmeasured("some job logs could not be read: " + "; ".join(reasons[:5])),
                 "reasons": reasons}

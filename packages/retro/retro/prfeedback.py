@@ -18,8 +18,8 @@ KINDS = ("review", "inline", "issue")
 TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 METRICS = tuple(f"pr_feedback_{tag}" for tag in TAGS)
 HALT = re.compile(
-    r"credential|rate limit|secondary rate|bad credentials|http 40[13]|authenticat|gh auth login"
-    r"|requires authentication|not logged in|approval", re.I)
+    r"rate limit|secondary rate|bad credentials|http 40[13]|authenticat|gh auth login"
+    r"|requires authentication|not logged in", re.I)
 
 
 class GhError(Exception):

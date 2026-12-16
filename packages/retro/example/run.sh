@@ -10,7 +10,7 @@ until_flag=(--until 2026-03-02T09:00:00Z --days 1 --kind daily)
 cat >"$work/config.json" <<JSON
 {
   "transcripts": {"root": "$pkg/tests/fixtures/transcripts"},
-  "unattended_prompt_regex": "scheduled .[\\\\w-]+. role",
+  "unattended_prompt_regex": "^\\\\[unattended\\\\]",
   "output_dir": "$work/runs",
   "state_dir": "$work/state",
   "markers": {"comments": "GUARD-DEMO-COMMENTS"},

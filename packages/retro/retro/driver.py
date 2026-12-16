@@ -79,6 +79,8 @@ def drive(cfg, args):
     except Exception as exc:
         deliver(cfg, f"DID-NOT-RUN: the collector crashed ({type(exc).__name__}: {exc})")
         return 1
+    digest = runs.manifest_digest(outdir) if outdir and (outdir / "manifest.json").exists() \
+        else None
     if code == 3:
         deliver(cfg, f"DID-NOT-RUN: {gate_reasons(outdir)}")
         return 3
@@ -89,7 +91,7 @@ def drive(cfg, args):
     if error:
         deliver(cfg, f"DID-NOT-RUN: {error}")
         return 1
-    verdict = checkmod.check(cfg, briefing, started, time.time() + 1)
+    verdict = checkmod.check(cfg, briefing, started, time.time() + 1, digest)
     if not verdict["ok"]:
         deliver(cfg, f"DID-NOT-RUN: {verdict['message']}")
         return 1

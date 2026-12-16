@@ -5,7 +5,8 @@ from . import runs, sources
 
 
 class Check:
-    def __init__(self, cfg, briefing, start, end):
+    def __init__(self, cfg, briefing, start, end, expected_sha=None):
+        self.expected_sha = expected_sha
         self.cfg = cfg
         self.briefing = briefing.strip()
         self.start = start
@@ -52,6 +53,17 @@ def locate(chk):
                       "ran, so nothing about this window was analysed")
 
 
+def verify_digest(chk, manifest):
+    expected = chk.expected_sha or runs.recorded_digest(chk.cfg, manifest.parent)
+    if not expected:
+        return fail("no digest was recorded for this manifest.json, so it cannot be trusted: the "
+                    "agent session can edit the run directory")
+    if runs.manifest_digest(manifest.parent) != expected:
+        return fail("manifest.json differs from what the collector wrote: the agent session can "
+                    "edit the run directory, so a changed manifest proves nothing")
+    return None
+
+
 def read_manifest(manifest):
     data = runs.read_manifest(manifest.parent)
     if data is None:
@@ -82,9 +94,10 @@ def synthesis_checks(chk, data, outdir):
     if size < floor:
         return fail(f"SYNTHESIS.md is {size} bytes (floor {floor} for a {kind} run): too small "
                     "to be a synthesis")
-    if kind == "weekly" and runs.PREREG_HEADING not in text:
-        return fail(f"SYNTHESIS.md has no '{runs.PREREG_HEADING}' section: next week's run would "
-                    "have nothing to score, which silently ends the recursion")
+    if kind == "weekly" and not (runs.parse_expectations(text) or {}).get("expectations"):
+        return fail(f"SYNTHESIS.md has no '{runs.PREREG_HEADING}' section with at least one "
+                    "expectation row: next week's run would have nothing to score, which "
+                    "silently ends the recursion")
     line = ((data.get("previous_retro") or {}).get("tasks") or {}).get("summary_line")
     if kind == "daily" and line and line not in (outdir / "TASKS.md").read_text(errors="replace"):
         return fail(f"daily TASKS.md does not carry the board summary line '{line}': the stale "
@@ -166,25 +179,29 @@ def alert_checks(chk, data, outdir):
     return None
 
 
-def written_reports(chk, outdir):
+def written_letters(chk, outdir):
     floor = chk.cfg.limits.min_report_bytes
-    return sum(1 for p in outdir.glob("[A-Z]-*.md") if chk.fresh(p) and p.stat().st_size >= floor)
+    return {p.name[0] for p in outdir.glob("[A-Z]-*.md")
+            if chk.fresh(p) and p.stat().st_size >= floor}
 
 
 def report_checks(chk, data, outdir):
-    expected = len(data.get("clusters") or [])
-    written = written_reports(chk, outdir)
-    if written < expected:
-        return fail(f"{written} of {expected} cluster reports were written (>= "
+    missing = [c["id"] for c in data.get("clusters") or []
+               if c["id"] not in written_letters(chk, outdir)]
+    if missing:
+        return fail(f"no cluster report from cluster {', '.join(missing)} (>= "
                     f"{chk.cfg.limits.min_report_bytes} bytes, this run): a cluster reader "
                     "returned nothing, so part of the window is unread and the rest is not a "
                     "clean week")
     return None
 
 
-def check(cfg, briefing, start, end=None):
-    chk = Check(cfg, briefing, start, end)
+def check(cfg, briefing, start, end=None, expected_sha=None):
+    chk = Check(cfg, briefing, start, end, expected_sha)
     manifest, error = locate(chk)
+    if error:
+        return error
+    error = verify_digest(chk, manifest)
     if error:
         return error
     data, error = read_manifest(manifest)
@@ -202,5 +219,5 @@ def check(cfg, briefing, start, end=None):
             "message": f"{kind} run: {gate_info['transcripts_in_window']} transcripts triaged, "
                        f"{gate_info['sessions_clustered']} read across {len(data['clusters'])} "
                        f"clusters ({gate_info['coverage_pct']}% of eligible), "
-                       f"{written_reports(chk, outdir)} reports + synthesis, sources {statuses}, "
+                       f"{len(written_letters(chk, outdir))} reports + synthesis, sources {statuses}, "
                        f"in {chk.rel(outdir)}"}

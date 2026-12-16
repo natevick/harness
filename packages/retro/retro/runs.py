@@ -1,5 +1,6 @@
 import collections
 import datetime as dt
+import hashlib
 import json
 import pathlib
 import re
@@ -42,6 +43,25 @@ def retro_dirs(output_dir):
         return []
     keyed = [(dir_key(p), p) for p in root.glob(f"{DIR_PREFIX}*") if p.is_dir()]
     return [p for key, p in sorted((k, p) for k, p in keyed if k)]
+
+
+def manifest_digest(outdir):
+    return hashlib.sha256((pathlib.Path(outdir) / "manifest.json").read_bytes()).hexdigest()
+
+
+def digest_file(cfg, outdir):
+    return pathlib.Path(cfg.state_dir) / "manifest-digests" / f"{pathlib.Path(outdir).name}.sha256"
+
+
+def record_digest(cfg, outdir):
+    target = digest_file(cfg, outdir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(manifest_digest(outdir) + "\n")
+
+
+def recorded_digest(cfg, outdir):
+    target = digest_file(cfg, outdir)
+    return target.read_text().strip() if target.exists() else None
 
 
 def has_output(path):

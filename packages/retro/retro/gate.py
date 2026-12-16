@@ -22,6 +22,10 @@ def run_gate(cfg, scan_result, clusters, eligible, unread, files_recent, window_
         reasons.append(f"{scan_result['dropped']} records were dropped for carrying no parseable "
                        "timestamp and none carried one: the transcript schema changed and this "
                        "job is measuring nothing")
+    if scan_result["in_window"] > 0 and scan_result["recognised"] == 0:
+        reasons.append(f"{scan_result['in_window']} records fell in the window and none was a "
+                       "recognised message or tool record: the transcript format changed and "
+                       "this job is measuring nothing")
     if scan_result["unreadable"]:
         reasons.append("transcript files could not be read: "
                        + "; ".join(scan_result["unreadable"][:5]))
