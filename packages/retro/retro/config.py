@@ -1,0 +1,159 @@
+import copy
+import datetime as dt
+import json
+import pathlib
+import types
+import zoneinfo
+
+DEFAULTS = {
+    "transcripts": {
+        "adapter": "claude-code",
+        "root": "~/.claude/projects",
+        "agent_project_prefixes": [],
+        "min_session_tool_calls": 5,
+    },
+    "output_dir": "~/.harness/retro/runs",
+    "state_dir": "~/.harness/retro/state",
+    "timezone": "UTC",
+    "weekly_day": "sunday",
+    "own_run_marker": "harness-retro-run",
+    "unattended_prompt_regex": "(?!)",
+    "delegation_tools": ["Agent", "Task"],
+    "model_families": [],
+    "markers": {},
+    "harness_emitted_markers": [],
+    "marker_source_dir": None,
+    "job_logs": {"dir": None, "glob": "*.log"},
+    "pr_feedback": {
+        "enabled": False,
+        "author": None,
+        "owners": [],
+        "trusted_bots": [],
+        "gh_command": "gh",
+    },
+    "limits": {
+        "cluster_size": 6,
+        "max_clusters": 8,
+        "max_window_days": 7,
+        "blind_window_days": 7,
+        "quiet_below_transcripts": 5,
+        "empty_window_floor_hours": None,
+        "kill_after_empty_weeks": 3,
+        "own_run_head_bytes": 262144,
+        "min_weekly_synthesis_bytes": 800,
+        "min_daily_synthesis_bytes": 400,
+        "min_report_bytes": 1200,
+        "pr_call_timeout": 60,
+        "pr_workers": 6,
+        "pr_max_pages": 10,
+        "pr_body_limit": 2000,
+        "pr_max_items": 200,
+        "pr_retry_budget": 4,
+        "pr_failure_budget": 8,
+        "pr_fetch_deadline": 300,
+        "pr_cursor_max_days": 7,
+        "pr_search_slack": 3600,
+        "agent_timeout": 3600,
+        "notify_timeout": 60,
+    },
+    "agent_command": [],
+    "notify_command": None,
+}
+
+FREEFORM = ("markers",)
+PATH_KEYS = (("transcripts", "root"), ("job_logs", "dir"), ("marker_source_dir",),
+             ("output_dir",), ("state_dir",))
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+class ConfigError(Exception):
+    pass
+
+
+def type_matches(default, value):
+    if default is None:
+        return True
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, int):
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, type(default))
+
+
+def merge(defaults, given, trail=""):
+    if not isinstance(given, dict):
+        raise ConfigError(f"{trail or 'config'} must be an object")
+    unknown = sorted(set(given) - set(defaults))
+    if unknown:
+        raise ConfigError(f"unknown config keys under {trail or 'top level'}: {unknown}")
+    out = {}
+    for key, default in defaults.items():
+        if key not in given:
+            out[key] = copy.deepcopy(default)
+        elif isinstance(default, dict) and default and key not in FREEFORM:
+            out[key] = merge(default, given[key], f"{trail}{key}.")
+        elif type_matches(default, given[key]):
+            out[key] = given[key]
+        else:
+            raise ConfigError(f"{trail}{key} must be {type(default).__name__}")
+    return out
+
+
+def resolve_paths(data, base):
+    for keys in PATH_KEYS:
+        holder = data
+        for key in keys[:-1]:
+            holder = holder[key]
+        if holder[keys[-1]] is not None:
+            path = pathlib.Path(holder[keys[-1]]).expanduser()
+            holder[keys[-1]] = str(path if path.is_absolute() else (base / path).resolve())
+
+
+def namespace(data):
+    return types.SimpleNamespace(**{
+        key: namespace(value) if isinstance(value, dict) and key not in FREEFORM else value
+        for key, value in data.items()})
+
+
+def validate(data):
+    if data["weekly_day"] not in WEEKDAYS:
+        raise ConfigError(f"weekly_day must be one of {WEEKDAYS}")
+    if data["timezone"] != "UTC":
+        try:
+            zoneinfo.ZoneInfo(data["timezone"])
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError) as exc:
+            raise ConfigError(f"timezone {data['timezone']!r} is not known: {exc}")
+    pr = data["pr_feedback"]
+    if pr["enabled"] and not (pr["author"] and pr["owners"]):
+        raise ConfigError("pr_feedback.enabled needs pr_feedback.author and a non-empty "
+                          "pr_feedback.owners allowlist")
+
+
+def load(path):
+    path = pathlib.Path(path).expanduser()
+    try:
+        given = json.loads(path.read_text())
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc.strerror}")
+    except ValueError as exc:
+        raise ConfigError(f"config {path} is not valid JSON: {exc}")
+    data = merge(DEFAULTS, given)
+    resolve_paths(data, path.parent.resolve())
+    validate(data)
+    cfg = namespace(data)
+    cfg.path = str(path.resolve())
+    return cfg
+
+
+def tzinfo(cfg):
+    if cfg.timezone == "UTC":
+        return dt.timezone.utc
+    return zoneinfo.ZoneInfo(cfg.timezone)
+
+
+def local_date(cfg, epoch):
+    return dt.datetime.fromtimestamp(epoch, tzinfo(cfg)).strftime("%Y-%m-%d")
+
+
+def local_weekday(cfg, epoch):
+    return WEEKDAYS[dt.datetime.fromtimestamp(epoch, tzinfo(cfg)).weekday()]

@@ -1,0 +1,247 @@
+import collections
+import datetime as dt
+import os
+import pathlib
+import re
+
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+SOURCE_SUFFIXES = (".py", ".sh", ".js", ".ts", ".json")
+SKIP_DIRS = ("__pycache__", "tests", "node_modules")
+
+
+def iso(epoch):
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def source_text(root):
+    chunks = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in filenames:
+            path = pathlib.Path(dirpath) / name
+            if name.endswith(SOURCE_SUFFIXES) and path.is_file():
+                chunks.append(path.read_text(errors="replace"))
+    return "\n".join(chunks)
+
+
+def marker_drift(cfg):
+    names = [n for n in cfg.markers if n not in cfg.harness_emitted_markers]
+    if not cfg.markers:
+        return {"checked": False, "drifted": [], "unverified": None}
+    root = pathlib.Path(cfg.marker_source_dir) if cfg.marker_source_dir else None
+    text = source_text(root) if root and root.is_dir() else ""
+    if not text:
+        return {"checked": False, "drifted": [],
+                "unverified": "no source under marker_source_dir: a drift check that did not "
+                              "run is not a clean one"}
+    return {"checked": True, "unverified": None,
+            "drifted": [n for n in names if cfg.markers[n] not in text]}
+
+
+def new_facts(path):
+    return {
+        "session": path.stem, "path": str(path), "project": path.parent.name,
+        "records_in_window": 0, "records_without_timestamp": 0, "records_timestamped": 0,
+        "first_record": None, "last_record": None, "tool_calls": 0, "agent_spawns": 0,
+        "tool_errors": 0, "human_turns": 0, "operator_messages": 0, "origin": "interactive",
+        "models": collections.Counter(), "tools": collections.Counter(),
+        "errors_by_tool": collections.Counter(), "markers": collections.Counter(),
+        "commands": collections.Counter(), "error_samples": [], "first_message": None,
+        "is_own_run": False,
+    }
+
+
+def tally_event(facts, event, cfg, tool_names):
+    for tool in event["tool_uses"]:
+        facts["tool_calls"] += 1
+        facts["tools"][tool["name"]] += 1
+        if tool["id"]:
+            tool_names[tool["id"]] = tool["name"]
+        if tool["name"] in cfg.delegation_tools:
+            facts["agent_spawns"] += 1
+    for result in event["tool_results"]:
+        if not result["is_error"]:
+            continue
+        name = tool_names.get(result["id"], "?")
+        facts["tool_errors"] += 1
+        facts["errors_by_tool"][name] += 1
+        if len(facts["error_samples"]) < 5:
+            facts["error_samples"].append({"tool": name, "text": result["text"][:200]})
+    if event["role"] != "assistant":
+        for name, needle in cfg.markers.items():
+            if needle in event["raw"]:
+                facts["markers"][name] += 1
+
+
+def scan_session(adapter, path, start, end, cfg):
+    facts = new_facts(path)
+    tool_names = {}
+    unattended = re.compile(cfg.unattended_prompt_regex)
+    for event in adapter.events(path):
+        when = event["when"]
+        if when is None:
+            facts["records_without_timestamp"] += 1
+            continue
+        facts["records_timestamped"] += 1
+        if not start <= when < end:
+            continue
+        facts["records_in_window"] += 1
+        facts["first_record"] = when if facts["first_record"] is None else min(
+            facts["first_record"], when)
+        facts["last_record"] = when if facts["last_record"] is None else max(
+            facts["last_record"], when)
+        if event["model"]:
+            facts["models"][event["model"]] += 1
+        tally_event(facts, event, cfg, tool_names)
+        if event["role"] not in ("human", "synthetic"):
+            continue
+        facts["commands"].update(event["commands"])
+        if cfg.own_run_marker in event["text"]:
+            facts["is_own_run"] = True
+        if event["role"] == "synthetic":
+            continue
+        facts["human_turns"] += 1
+        if facts["human_turns"] == 1 and unattended.search(event["text"]):
+            facts["origin"] = "unattended"
+        if facts["first_message"] is None and len(event["text"]) > 12:
+            facts["first_message"] = event["text"][:220]
+    prefixes = tuple(cfg.transcripts.agent_project_prefixes)
+    if facts["project"].startswith(prefixes) and facts["origin"] == "interactive":
+        facts["origin"] = "agent"
+    facts["operator_messages"] = facts["human_turns"] - (
+        1 if facts["origin"] != "interactive" and facts["human_turns"] > 0 else 0)
+    return facts
+
+
+def mtime_in(path, start, end):
+    try:
+        return start <= path.stat().st_mtime < end
+    except OSError:
+        return False
+
+
+def scan(adapter, root, start, end, cfg):
+    main, sub = adapter.files(root)
+    sessions, own_run, unreadable = [], [], []
+    dropped = timestamped = 0
+    for path in main:
+        if not mtime_in(path, start, float("inf")):
+            continue
+        try:
+            facts = scan_session(adapter, path, start, end, cfg)
+        except OSError as exc:
+            unreadable.append(f"{path.name}: {exc.strerror}")
+            continue
+        dropped += facts["records_without_timestamp"]
+        timestamped += facts["records_timestamped"]
+        if facts["records_in_window"] == 0:
+            continue
+        (own_run if facts["is_own_run"] else sessions).append(facts)
+    return {"sessions": sessions, "own_run": own_run,
+            "subagent_logs": [p for p in sub if mtime_in(p, start, float("inf"))],
+            "dropped": dropped, "timestamped": timestamped, "unreadable": unreadable}
+
+
+def is_own_run_file(path, cfg):
+    try:
+        with open(path, "rb") as handle:
+            return cfg.own_run_marker.encode() in handle.read(cfg.limits.own_run_head_bytes)
+    except OSError:
+        return False
+
+
+def recent_files(adapter, root, since, cfg):
+    if not root.is_dir():
+        return 0
+    main, sub = adapter.files(root)
+    return sum(1 for p in main + sub if mtime_in(p, since, float("inf"))
+               and not is_own_run_file(p, cfg))
+
+
+def cross_cuts(sessions, subagent_logs, cfg):
+    totals = {name: collections.Counter() for name in
+              ("tools", "models", "markers", "commands", "errors_by_tool")}
+    samples = []
+    operator = []
+    for s in sessions:
+        for name, counter in totals.items():
+            counter.update(s[name])
+        samples.extend(dict(sample, session=s["session"]) for sample in s["error_samples"])
+        if s["operator_messages"]:
+            operator.append({"session": s["session"], "messages": s["operator_messages"],
+                             "first": s["first_message"]})
+    operator.sort(key=lambda x: -x["messages"])
+    return {
+        "tool_histogram": dict(totals["tools"].most_common()),
+        "tool_errors": {"total": sum(s["tool_errors"] for s in sessions),
+                        "by_tool": dict(totals["errors_by_tool"].most_common()),
+                        "samples": samples[:40]},
+        "model_calls": dict(totals["models"].most_common()),
+        "marker_fires": {name: totals["markers"].get(name, 0) for name in cfg.markers},
+        "commands": dict(totals["commands"].most_common()),
+        "operator_by_session": operator,
+        "subagent_logs": len(subagent_logs),
+    }
+
+
+def session_metrics(sessions, cuts, cfg):
+    metrics = {
+        "sessions_in_window": len(sessions),
+        "tool_calls": sum(s["tool_calls"] for s in sessions),
+        "agent_spawns": sum(s["agent_spawns"] for s in sessions),
+        "tool_errors": cuts["tool_errors"]["total"],
+        "operator_messages": sum(s["operator_messages"] for s in sessions),
+        "subagent_logs": cuts["subagent_logs"],
+        "model_calls_total": sum(cuts["model_calls"].values()),
+    }
+    for family in cfg.model_families:
+        metrics[f"model_calls_{family}"] = sum(
+            v for k, v in cuts["model_calls"].items() if family in k.lower())
+    for name, fires in cuts["marker_fires"].items():
+        metrics[f"marker_{name}"] = fires
+    return metrics
+
+
+def project_slug(project):
+    slug = re.sub(r"^(?:home|Users)-[^-]+-?", "", project.strip("-").replace("_", "-"))
+    return (slug or "misc")[:40]
+
+
+def is_eligible(s, cfg):
+    if s["origin"] == "interactive":
+        return s["tool_calls"] >= cfg.transcripts.min_session_tool_calls \
+            or s["operator_messages"] >= 2
+    return s["tool_errors"] > 0 or sum(s["markers"].values()) > 0
+
+
+def rank(s):
+    return (0 if s["origin"] == "interactive" else 1, -s["operator_messages"],
+            -s["tool_errors"], -s["tool_calls"], s["session"])
+
+
+def cluster_entry(letter, members):
+    slug = project_slug(collections.Counter(m["project"] for m in members).most_common(1)[0][0])
+    return {
+        "id": letter, "slug": slug, "report": f"{letter}-{slug}.md",
+        "sessions": [{
+            "session": m["session"], "path": m["path"], "project": m["project"],
+            "origin": m["origin"],
+            "first_record": iso(m["first_record"]) if m["first_record"] else None,
+            "last_record": iso(m["last_record"]) if m["last_record"] else None,
+            "tool_calls": m["tool_calls"], "operator_messages": m["operator_messages"],
+            "tool_errors": m["tool_errors"], "models": dict(m["models"].most_common(4)),
+            "first_message": m["first_message"],
+        } for m in members],
+    }
+
+
+def cluster(sessions, cfg):
+    size, limit = cfg.limits.cluster_size, cfg.limits.max_clusters
+    eligible = sorted((s for s in sessions if is_eligible(s, cfg)), key=rank)
+    chosen = sorted(eligible[:size * limit], key=lambda s: (s["first_record"] or 0, s["session"]))
+    clusters = [cluster_entry(LETTERS[i // size % len(LETTERS)], chosen[i:i + size])
+                for i in range(0, len(chosen), size)]
+    unread = [{"session": s["session"], "project": s["project"], "origin": s["origin"],
+               "tool_calls": s["tool_calls"], "tool_errors": s["tool_errors"],
+               "operator_messages": s["operator_messages"]} for s in eligible[size * limit:]]
+    return clusters, eligible, unread

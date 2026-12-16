@@ -1,0 +1,32 @@
+{
+  "transcripts": {
+    "adapter": "claude-code",
+    "root": "~/.claude/projects"
+  },
+  "output_dir": "~/.harness/retro/runs",
+  "state_dir": "~/.harness/retro/state",
+  "timezone": "UTC",
+  "weekly_day": "sunday",
+  "own_run_marker": "harness-retro-run",
+  "unattended_prompt_regex": "scheduled `[\\w-]+` role",
+  "job_logs": {
+    "dir": null,
+    "glob": "*.log"
+  },
+  "markers": {},
+  "marker_source_dir": null,
+  "pr_feedback": {
+    "enabled": false,
+    "author": null,
+    "owners": [],
+    "trusted_bots": [],
+    "gh_command": "gh"
+  },
+  "agent_command": [
+    "claude", "-p", "{prompt}", "--allowedTools",
+    "Read", "Glob", "Grep", "Agent", "Edit({output_dir}/**)",
+    "Bash(python3:*)", "Bash(jq:*)", "Bash(date:*)", "Bash(wc:*)", "Bash(ls:*)", "Bash(stat:*)",
+    "Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)"
+  ],
+  "notify_command": null
+}
