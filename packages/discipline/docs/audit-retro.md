@@ -33,6 +33,8 @@ reviews/YYYY-MM-DD-session-retro/
   proposals/          # optional stubs
 ```
 
+A runnable implementation, with collection in code, pre-registered expectations and a kill rule, is [`packages/retro`](../../retro/README.md). The layout below is the minimal propose-only shape.
+
 Rules:
 
 - Corroborate self-reported lessons against outcomes (doctrine).
