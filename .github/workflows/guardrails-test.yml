@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - 'packages/guardrails/**'
+      - 'packages/retro/**'
       - 'packages/*/install.sh'
       - 'install.sh'
       - '.github/workflows/guardrails-test.yml'
   pull_request:
     paths:
       - 'packages/guardrails/**'
+      - 'packages/retro/**'
       - 'packages/*/install.sh'
       - 'install.sh'
       - '.github/workflows/guardrails-test.yml'
@@ -55,6 +57,7 @@ jobs:
           ./packages/guardrails/install.sh -h
           ./packages/discipline/install.sh -h
           ./packages/bench/install.sh -h
+          ./packages/retro/install.sh -h
 
       - name: Install the duplicate-logic detector
         run: npm ci --prefix packages/guardrails
@@ -62,6 +65,9 @@ jobs:
       - name: Run guardrails tests
         working-directory: packages/guardrails
         run: bash tests/run.sh
+
+      - name: Run retro tests
+        run: bash packages/retro/tests/run.sh
 
       - name: Simplicity guards
         run: python3 packages/guardrails/check.py --config packages/guardrails/simplicity.json

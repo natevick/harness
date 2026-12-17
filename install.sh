@@ -9,6 +9,7 @@ force=0
 portable=0
 with_discipline=0
 with_bench=0
+with_retro=0
 skip_guardrails=0
 
 usage() {
@@ -24,6 +25,7 @@ factory playbook and check bench deps.
   --portable           cursor only: commands expand \${HARNESS_ROOT:-\$HOME/.harness/src}
   --with-discipline    stage packages/discipline templates under ~/.harness/discipline
   --with-bench         verify bench deps and print how to run
+  --with-retro         stage packages/retro under ~/.harness/retro (claude-code adapter only; not part of --all)
   --skip-guardrails    only run the opt-in packages (still need those flags)
   --all                shorthand: guardrails + discipline + bench
 
@@ -44,6 +46,7 @@ while [ $# -gt 0 ]; do
     --portable) portable=1; shift ;;
     --with-discipline) with_discipline=1; shift ;;
     --with-bench) with_bench=1; shift ;;
+    --with-retro) with_retro=1; shift ;;
     --skip-guardrails) skip_guardrails=1; shift ;;
     --all) with_discipline=1; with_bench=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -80,6 +83,13 @@ fi
 if [ "$with_bench" -eq 1 ]; then
   printf '==> packages/bench\n'
   "$root/packages/bench/install.sh"
+fi
+
+if [ "$with_retro" -eq 1 ]; then
+  printf '==> packages/retro\n'
+  rargs=(--harness "$harness")
+  [ "$force" -eq 1 ] && rargs+=(--force)
+  "$root/packages/retro/install.sh" "${rargs[@]}"
 fi
 
 printf '\nDone. Package READMEs have receipts and caveats.\n'

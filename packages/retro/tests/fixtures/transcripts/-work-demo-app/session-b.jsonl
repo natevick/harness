@@ -1,0 +1,8 @@
+{"type": "user", "timestamp": "2026-03-01T11:00:00Z", "uuid": "2026-03-01T11:00:00Z", "message": {"role": "user", "content": "summarise the open issues"}}
+{"type": "user", "timestamp": "2026-03-01T11:00:10Z", "message": {"role": "user", "content": [{"type": "text", "text": "<system-reminder>context</system-reminder>"}]}}
+{"type": "user", "timestamp": "2026-03-01T11:00:20Z", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
+{"type": "user", "timestamp": "2026-03-01T11:00:30Z", "isMeta": true, "message": {"role": "user", "content": [{"type": "text", "text": "injected context that looks typed"}]}}
+{"type": "attachment", "timestamp": "2026-03-01T11:00:40Z", "attachment": {"type": "queued_command", "prompt": "also include the closed ones", "source_uuid": "q1", "commandMode": "prompt", "origin": {"kind": "human"}}}
+{"type": "attachment", "timestamp": "2026-03-01T11:00:50Z", "attachment": {"type": "queued_command", "prompt": "job finished", "source_uuid": "q2", "commandMode": "task-notification", "origin": {"kind": "task-notification"}}}
+{"type": "assistant", "timestamp": "2026-03-01T11:01:00Z", "message": {"role": "assistant", "model": "demo-model-large", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "gh issue list"}}, {"type": "tool_use", "id": "t2", "name": "Task", "input": {"command": "read cluster"}}]}}
+{"type": "user", "timestamp": "2026-03-01T11:02:00Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": false, "content": "3 open"}]}}
