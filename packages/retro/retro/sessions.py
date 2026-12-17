@@ -77,7 +77,12 @@ def scan_session(adapter, path, start, end, cfg):
     facts = new_facts(path)
     tool_names = {}
     unattended = re.compile(cfg.unattended_prompt_regex)
+    first_user_seen = False
     for event in adapter.events(path):
+        if not first_user_seen and event["role"] in ("human", "synthetic"):
+            first_user_seen = True
+            if cfg.own_run_marker in event["text"]:
+                facts["is_own_run"] = True
         when = event["when"]
         if when is None:
             facts["records_without_timestamp"] += 1
@@ -122,6 +127,35 @@ def mtime_in(path, start, end):
         return False
 
 
+def subagent_parent(root, path):
+    parts = path.relative_to(root).parts
+    index = parts.index("subagents")
+    if index < 1:
+        return None
+    return root.joinpath(*parts[:index - 1], parts[index - 1] + ".jsonl")
+
+
+def scan_subagents(adapter, root, sub, start, end, cfg, own_ids, other_ids, unreadable):
+    found = {"logs": [], "own_run_excluded": 0}
+    for path in sub:
+        if not mtime_in(path, start, float("inf")):
+            continue
+        try:
+            facts = scan_session(adapter, path, start, end, cfg)
+        except OSError as exc:
+            unreadable.append(f"{path.name}: {exc.strerror}")
+            continue
+        if facts["records_in_window"] == 0:
+            continue
+        parent = subagent_parent(root, path)
+        if parent is not None and (parent.stem in own_ids or (
+                parent.stem not in other_ids and is_own_run_file(parent, cfg))):
+            found["own_run_excluded"] += 1
+            continue
+        found["logs"].append(facts)
+    return found
+
+
 def scan(adapter, root, start, end, cfg):
     main, sub, walk_errors = adapter.files(root)
     sessions, own_run, unreadable = [], [], list(walk_errors)
@@ -141,8 +175,10 @@ def scan(adapter, root, start, end, cfg):
         if facts["records_in_window"] == 0:
             continue
         (own_run if facts["is_own_run"] else sessions).append(facts)
-    return {"sessions": sessions, "own_run": own_run,
-            "subagent_logs": [p for p in sub if mtime_in(p, start, float("inf"))],
+    subagents = scan_subagents(adapter, root, sub, start, end, cfg,
+                               {s["session"] for s in own_run}, {s["session"] for s in sessions},
+                               unreadable)
+    return {"sessions": sessions, "own_run": own_run, "subagents": subagents,
             "dropped": dropped, "timestamped": timestamped, "unreadable": unreadable,
             "in_window": in_window, "recognised": recognised}
 
@@ -163,10 +199,21 @@ def recent_files(adapter, root, since, cfg):
                and not is_own_run_file(p, cfg))
 
 
-def cross_cuts(sessions, subagent_logs, cfg):
+def cross_cuts(sessions, subagents, cfg):
     totals = {name: collections.Counter() for name in
               ("tools", "models", "markers", "commands", "errors_by_tool")}
     samples = []
+    shared = {name: collections.Counter() for name in ("tools", "models", "markers")}
+    sub_errors = 0
+    for log in subagents["logs"]:
+        for name, counter in shared.items():
+            counter.update(log[name])
+        totals["errors_by_tool"].update(log["errors_by_tool"])
+        sub_errors += log["tool_errors"]
+        samples.extend(dict(sample, session=log["session"], subagent=True)
+                       for sample in log["error_samples"])
+    for name, counter in shared.items():
+        totals[name].update(counter)
     operator = []
     for s in sessions:
         for name, counter in totals.items():
@@ -178,14 +225,21 @@ def cross_cuts(sessions, subagent_logs, cfg):
     operator.sort(key=lambda x: -x["messages"])
     return {
         "tool_histogram": dict(totals["tools"].most_common()),
-        "tool_errors": {"total": sum(s["tool_errors"] for s in sessions),
+        "tool_errors": {"total": sum(s["tool_errors"] for s in sessions) + sub_errors,
                         "by_tool": dict(totals["errors_by_tool"].most_common()),
                         "samples": samples[:40]},
         "model_calls": dict(totals["models"].most_common()),
         "marker_fires": {name: totals["markers"].get(name, 0) for name in cfg.markers},
         "commands": dict(totals["commands"].most_common()),
         "operator_by_session": operator,
-        "subagent_logs": len(subagent_logs),
+        "subagent_logs": len(subagents["logs"]),
+        "subagent_logs_own_run_excluded": subagents["own_run_excluded"],
+        "from_subagents": {
+            "tool_calls": sum(shared["tools"].values()), "tool_errors": sub_errors,
+            "model_calls": dict(shared["models"].most_common()),
+            "marker_fires": {name: shared["markers"][name] for name in cfg.markers
+                             if shared["markers"].get(name)},
+        },
     }
 
 
@@ -197,6 +251,10 @@ def session_metrics(sessions, cuts, cfg, drift):
         "tool_errors": cuts["tool_errors"]["total"],
         "operator_messages": sum(s["operator_messages"] for s in sessions),
         "subagent_logs": cuts["subagent_logs"],
+        "subagent_logs_own_run_excluded": cuts["subagent_logs_own_run_excluded"],
+        "subagent_tool_calls": cuts["from_subagents"]["tool_calls"],
+        "subagent_model_calls": sum(cuts["from_subagents"]["model_calls"].values()),
+        "cross_cuts_include_subagents": 1,
         "model_calls_total": sum(cuts["model_calls"].values()),
     }
     for family in cfg.model_families:

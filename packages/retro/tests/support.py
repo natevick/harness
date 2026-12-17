@@ -39,6 +39,13 @@ def human_blocks(epoch, texts, **extra):
     return json.dumps(record)
 
 
+def queued(epoch, text, kind="human", source="src-1", mode="prompt", uuid=None):
+    return json.dumps({"type": "attachment", "timestamp": stamp(epoch), "uuid": uuid,
+                       "attachment": {"type": "queued_command", "prompt": text,
+                                      "source_uuid": source, "commandMode": mode,
+                                      "origin": {"kind": kind}}})
+
+
 def assistant(epoch, tools=0, text=None, model="demo-model"):
     blocks = [{"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {}}
               for i in range(tools)]

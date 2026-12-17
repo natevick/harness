@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 import support
-from support import DAY, END, assistant, busy_session, human, system, tool_error
+from support import DAY, END, assistant, busy_session, human, queued, system, tool_error
 
 from retro import gate, sources
 
@@ -65,6 +65,48 @@ class CollectTest(support.Workspace):
         _, outdir = self.collect(self.config())
         metrics = self.manifest(outdir)["metrics"]
         self.assertEqual((metrics["subagent_logs"], metrics["transcripts_in_window"]), (1, 1))
+
+    def test_subagent_work_is_counted_in_cross_cuts_but_not_per_session(self):
+        self.session("a", busy_session(END - 7200))
+        self.session("agent-1", [assistant(END - 7100, tools=2, model="other-model"),
+                                 tool_error(END - 7090)],
+                     folder=self.transcripts / "a" / "subagents")
+        _, outdir = self.collect(self.config())
+        manifest = self.manifest(outdir)
+        cuts, metrics = manifest["cross_cuts"], manifest["metrics"]
+        self.assertEqual(cuts["from_subagents"]["tool_calls"], 2)
+        self.assertEqual(cuts["tool_histogram"]["Bash"], 8)
+        self.assertEqual(cuts["tool_errors"]["total"], 2)
+        self.assertEqual(cuts["model_calls"]["other-model"], 1)
+        self.assertEqual((metrics["tool_calls"], metrics["subagent_tool_calls"]), (6, 2))
+        self.assertEqual(metrics["cross_cuts_include_subagents"], 1)
+        self.assertEqual(metrics["operator_messages"], 1)
+
+    def test_a_subagent_log_still_being_written_is_counted_by_its_modification_time(self):
+        self.session("a", busy_session(END - 7200))
+        self.session("agent-1", [assistant(END - 90000, tools=1), assistant(END - 600, tools=1)],
+                     folder=self.transcripts / "a" / "subagents", mtime=END - 300)
+        _, outdir = self.collect(self.config())
+        self.assertEqual(self.manifest(outdir)["metrics"]["subagent_tool_calls"], 1)
+
+    def test_a_session_whose_first_prompt_predates_the_window_is_still_the_retros_own(self):
+        self.seed_sessions(2)
+        self.session("own", [human(END - 3 * DAY, "a harness-retro-run session"),
+                             assistant(END - 600, tools=1)])
+        self.session("agent-1", [assistant(END - 500, tools=4)],
+                     folder=self.transcripts / "own" / "subagents")
+        _, outdir = self.collect(self.config())
+        manifest = self.manifest(outdir)
+        self.assertEqual(manifest["own_run_sessions_excluded"], ["own"])
+        self.assertEqual(manifest["metrics"]["subagent_logs"], 0)
+        self.assertEqual(manifest["metrics"]["subagent_logs_own_run_excluded"], 1)
+
+    def test_a_queued_operator_message_counts_toward_operator_messages(self):
+        self.session("a", busy_session(END - 7200) + [
+            queued(END - 7100, "also check the parser"),
+            queued(END - 7090, "job finished", kind="task-notification")])
+        _, outdir = self.collect(self.config())
+        self.assertEqual(self.manifest(outdir)["metrics"]["operator_messages"], 2)
 
     def test_clusters_cover_eligible_sessions_and_report_the_unread(self):
         self.seed_sessions(5)

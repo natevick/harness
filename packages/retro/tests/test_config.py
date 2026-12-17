@@ -1,5 +1,7 @@
 import json
 import os
+import pathlib
+import tempfile
 import unittest
 
 import support
@@ -117,6 +119,29 @@ class TurnSplitTest(unittest.TestCase):
         roles = [self.classify(support.human_blocks(support.END, ["please check it"], **e))[0]
                  for e in (typed, hook, other)]
         self.assertEqual(roles, ["human", "synthetic", "synthetic"])
+
+    def test_a_queued_mid_turn_message_from_the_operator_is_a_human_turn(self):
+        line = support.queued(support.END, "please also check the parser")
+        self.assertEqual(self.classify(line), ("human", "please also check the parser"))
+
+    def test_queued_notifications_peers_and_non_prompts_are_not_operator_turns(self):
+        for line in (support.queued(support.END, "job finished", kind="task-notification"),
+                     support.queued(support.END, "a message from a peer", kind="peer"),
+                     support.queued(support.END, "/compact", mode="slash-command")):
+            self.assertEqual(self.classify(line)[0], "other", line)
+
+    def test_a_queued_reminder_is_synthetic(self):
+        line = support.queued(support.END, "<system-reminder>x</system-reminder>")
+        self.assertEqual(self.classify(line)[0], "synthetic")
+
+    def test_a_queued_message_already_delivered_as_a_user_record_counts_once(self):
+        delivered = json.loads(support.human(support.END, "please check the parser"))
+        delivered["uuid"] = "src-1"
+        lines = [json.dumps(delivered), support.queued(support.END + 1, "please check the parser")]
+        path = pathlib.Path(tempfile.mkdtemp()) / "s.jsonl"
+        path.write_text("\n".join(lines) + "\n")
+        roles = [e["role"] for e in adapters.ClaudeCode().events(path)]
+        self.assertEqual(roles.count("human"), 1)
 
     def test_tool_results_and_images_are_not_turns_at_all(self):
         self.assertEqual(self.classify(support.tool_error(support.END))[0], "other")

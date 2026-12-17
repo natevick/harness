@@ -131,7 +131,7 @@ Why it exists: sessions show what the agent did; reviewers show what it got wron
 
 ## Sources
 
-- Transcripts through an adapter named by `transcripts.adapter`. `claude-code` reads `<root>/**/*.jsonl` (sessions at the top level, subagent logs under `subagents/`), selected by file modification time then filtered per record timestamp. An adapter is two functions, `files(root)` and `events(path)`; the event shape is in the README.
+- Transcripts through an adapter named by `transcripts.adapter`. `claude-code` reads `<root>/**/*.jsonl` (sessions at the top level, subagent logs under `subagents/`), selected by file modification time (at or after the window start, so a log still being written counts) then filtered per record timestamp. A session is the retro's own when its first prompt carries `own_run_marker`, even if that record predates the window, and the subagent logs under it are excluded. `cross_cuts` (tool histogram, tool errors, model calls, marker fires) counts subagent logs as well as main threads, with the subagent share under `cross_cuts.from_subagents`; per-session figures and clusters stay main-thread only. Messages the operator queued while the agent was mid-turn are `attachment` records with `origin.kind` `human` and are counted as operator turns once, keyed on `source_uuid`. An adapter is two functions, `files(root)` and `events(path)`; the event shape is in the README.
 - Job logs, when `job_logs.dir` is set: failure lines (benign success summaries such as `failed=0` excluded), `command not found`, and `DID-NOT-RUN` lines, windowed by the log's own timestamps.
 - Marker fires from `markers`, a map of metric name to the exact string a guard prints.
 - PR feedback, above.

@@ -37,7 +37,7 @@ def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra, 
         wsessions, wmetrics = scan_result["sessions"], dict(metrics)
     else:
         wscan = sessions.scan(adapter, pathlib.Path(cfg.transcripts.root), week_start, end, cfg)
-        wcuts = sessions.cross_cuts(wscan["sessions"], wscan["subagent_logs"], cfg)
+        wcuts = sessions.cross_cuts(wscan["sessions"], wscan["subagents"], cfg)
         wmetrics = sessions.session_metrics(wscan["sessions"], wcuts, cfg, drift)
         wresults = sources.run_sources(
             source_context(cfg, adapter, week_start, end, wscan, extra),
@@ -58,7 +58,7 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
     adapter = adapters.get_adapter(cfg.transcripts.adapter)
     root = pathlib.Path(cfg.transcripts.root)
     scan_result = sessions.scan(adapter, root, start, end, cfg)
-    cuts = sessions.cross_cuts(scan_result["sessions"], scan_result["subagent_logs"], cfg)
+    cuts = sessions.cross_cuts(scan_result["sessions"], scan_result["subagents"], cfg)
     clusters, eligible, unread = sessions.cluster(scan_result["sessions"], cfg)
     files_recent = sessions.recent_files(adapter, root, end - cfg.limits.blind_window_days * 86400,
                                          cfg)

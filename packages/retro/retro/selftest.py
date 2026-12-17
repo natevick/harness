@@ -13,6 +13,12 @@ LIST_TYPED = ('{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"rol
               '"content":[{"type":"text","text":"please check the parser"}]}}')
 META_TYPED = ('{"type":"user","isMeta":true,"timestamp":"2026-01-01T00:00:00Z","message":'
               '{"role":"user","content":"please check the parser"}}')
+QUEUED_HUMAN = ('{"type":"attachment","timestamp":"2026-01-01T00:00:00Z","attachment":{"type":'
+                '"queued_command","prompt":"also check the parser","source_uuid":"s","commandMode":'
+                '"prompt","origin":{"kind":"human"}}}')
+QUEUED_NOTICE = ('{"type":"attachment","timestamp":"2026-01-01T00:00:00Z","attachment":{"type":'
+                 '"queued_command","prompt":"job finished","source_uuid":"s","commandMode":'
+                 '"task-notification","origin":{"kind":"task-notification"}}}')
 ASSISTANT = ('{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant",'
              '"content":[{"type":"text","text":"the MARKER-X guard now covers this"}]}}')
 SYSTEM = '{"type":"system","timestamp":"2026-01-01T00:00:00Z","content":"MARKER-X fired"}'
@@ -31,10 +37,12 @@ def adapter_cases(failures):
     roles = {name: adapter.event(line)["role"] for name, line in
              (("human", HUMAN), ("result", TOOL_RESULT), ("hook", HOOK_OUTPUT),
               ("assistant", ASSISTANT), ("junk", "not json"), ("list_reminder", LIST_REMINDER),
-              ("list_typed", LIST_TYPED), ("meta", META_TYPED))}
+              ("list_typed", LIST_TYPED), ("meta", META_TYPED), ("queued", QUEUED_HUMAN),
+              ("queued_notice", QUEUED_NOTICE))}
     expected = {"human": "human", "result": "other", "hook": "synthetic",
                 "assistant": "assistant", "junk": "other", "list_reminder": "synthetic",
-                "list_typed": "human", "meta": "synthetic"}
+                "list_typed": "human", "meta": "synthetic", "queued": "human",
+                "queued_notice": "other"}
     failures.extend(f"adapter role for {k} was {roles[k]}, wanted {v}"
                     for k, v in expected.items() if roles[k] != v)
     if adapter.event("not json")["when"] is not None:

@@ -73,6 +73,9 @@ when        epoch seconds, or None when the record has no parseable timestamp
 role        human | synthetic | assistant | system | other
 text        the prompt text for human and synthetic records
 raw         the raw line, scanned for markers on every record except assistant
+origin_known  True when the record says where the prompt came from
+queued      True for a message the operator queued while the agent was mid-turn
+source_uuid the uuid a queued message was delivered under, used to count it once
 model       the model that answered, or None
 uuid, parent, commands
 tool_uses   [{id, name}]

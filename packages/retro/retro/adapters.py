@@ -68,6 +68,28 @@ def genuine_origin(rec):
     return True
 
 
+def has_origin(rec):
+    origin = rec.get("origin")
+    return isinstance(origin, dict) and bool(origin.get("kind"))
+
+
+def queued_turn(rec):
+    attached = rec.get("attachment")
+    if not isinstance(attached, dict) or attached.get("type") != "queued_command":
+        return None
+    origin = attached.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "human":
+        return None
+    if attached.get("commandMode") not in (None, "prompt"):
+        return None
+    prompt = attached.get("prompt")
+    parts = user_parts(prompt)
+    if not parts:
+        return None
+    kept = [p for p in parts if not NOT_HUMAN.search(p)]
+    return ("human" if kept else "synthetic"), " ".join(kept or parts)
+
+
 def classify_user(rec):
     parts = user_parts((rec.get("message") or {}).get("content"))
     kept = [p for p in parts if not NOT_HUMAN.search(p)]
@@ -114,21 +136,32 @@ class ClaudeCode:
         return sorted(main), sorted(sub), errors
 
     def events(self, path):
+        seen = set()
         with open(path, errors="replace") as handle:
             for line in handle:
-                if line.strip():
-                    yield self.event(line.rstrip("\n"))
+                if not line.strip():
+                    continue
+                event = self.event(line.rstrip("\n"))
+                if event["role"] == "human" and event["uuid"] and not event["queued"]:
+                    seen.add(event["uuid"])
+                if event["queued"] and event["source_uuid"] in seen:
+                    event = dict(event, role="other", text="")
+                yield event
 
     def event(self, line):
         rec = parse_record(line)
         if rec is None:
             return {"when": None, "role": "other", "raw": line, "text": "", "model": None,
                     "uuid": None, "parent": None, "commands": [], "tool_uses": [],
-                    "tool_results": []}
+                    "tool_results": [], "origin_known": False, "queued": False,
+                    "source_uuid": None}
         message = rec.get("message") if isinstance(rec.get("message"), dict) else {}
         role = {"assistant": "assistant", "system": "system"}.get(rec.get("type"), "other")
         text = ""
-        if is_user_turn(rec):
+        queued = queued_turn(rec)
+        if queued:
+            role, text = queued
+        elif is_user_turn(rec):
             role, text = classify_user(rec)
         tool_uses, tool_results = [], []
         for block in blocks(rec):
@@ -143,7 +176,10 @@ class ClaudeCode:
                 "model": model if isinstance(model, str) and model else None,
                 "uuid": rec.get("uuid"), "parent": rec.get("parentUuid"),
                 "commands": COMMAND.findall(line) if role in ("human", "synthetic") else [],
-                "tool_uses": tool_uses, "tool_results": tool_results}
+                "tool_uses": tool_uses, "tool_results": tool_results,
+                "origin_known": bool(queued) or has_origin(rec), "queued": bool(queued),
+                "source_uuid": (rec.get("attachment") or {}).get("source_uuid") if queued
+                else None}
 
 
 ADAPTERS = {ClaudeCode.name: ClaudeCode}
