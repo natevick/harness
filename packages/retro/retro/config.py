@@ -18,6 +18,9 @@ DEFAULTS = {
     "weekly_day": "sunday",
     "own_run_marker": "harness-retro-run",
     "unattended_prompt_regex": "(?!)",
+    "launcher_prompt_regex": "(?!)",
+    "steering": {"enabled": True, "labels": None, "min_precision": 0.7, "min_recall": 0.6,
+                 "min_true_steers": 8},
     "delegation_tools": ["Agent", "Task"],
     "model_families": [],
     "markers": {},
@@ -61,7 +64,7 @@ DEFAULTS = {
 }
 
 FREEFORM = ("markers",)
-PATH_KEYS = (("transcripts", "root"), ("job_logs", "dir"), ("marker_source_dir",),
+PATH_KEYS = (("transcripts", "root"), ("steering", "labels"), ("job_logs", "dir"), ("marker_source_dir",),
              ("output_dir",), ("state_dir",))
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
@@ -75,6 +78,8 @@ def type_matches(default, value):
         return True
     if isinstance(default, bool):
         return isinstance(value, bool)
+    if isinstance(default, float):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
     if isinstance(default, int):
         return isinstance(value, int) and not isinstance(value, bool)
     return isinstance(value, type(default))

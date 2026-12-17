@@ -235,7 +235,7 @@ def parse_expectations(text):
     return {"expectations": out, "malformed": malformed}
 
 
-def evaluate(expectations, metrics):
+def evaluate(expectations, metrics, indicative=()):
     out = []
     for exp in expectations:
         row = dict(exp, observed=None, verdict="UNMEASURED", why="")
@@ -244,6 +244,10 @@ def evaluate(expectations, metrics):
             row["why"] = "hand-assessed: the synthesis must state PASS or FAIL with evidence"
         elif name not in metrics:
             row["why"] = f"metric '{name}' is not in the collector's registry"
+        elif name in indicative:
+            row["observed"] = metrics[name]
+            row["why"] = "indicative measure: it is not validated against hand labels, so it " \
+                         "cannot pass or fail an expectation"
         else:
             row["observed"] = metrics[name]
             if exp["op"] is None or exp["threshold"] is None:
@@ -257,7 +261,7 @@ def evaluate(expectations, metrics):
     return out
 
 
-def scored(previous_dir, kind, metrics):
+def scored(previous_dir, kind, metrics, indicative=()):
     note = {"results": [], "malformed": []}
     if kind == "daily":
         return dict(note, note="daily run: the weekly run scores pre-registered expectations")
@@ -268,11 +272,11 @@ def scored(previous_dir, kind, metrics):
     if parsed is None:
         return dict(note, note=f"'{PREREG_HEADING}' section absent from {synthesis}: nothing was "
                                "pre-registered, so no adjustment can be scored this run")
-    return {"results": evaluate(parsed["expectations"], metrics),
+    return {"results": evaluate(parsed["expectations"], metrics, indicative),
             "malformed": parsed["malformed"]}
 
 
-def read_previous(cfg, this_date, outdir, metrics, kind):
+def read_previous(cfg, this_date, outdir, metrics, kind, indicative=()):
     last, stubs, dailies = previous_retro(cfg, this_date, outdir, kind == "daily")
     skipped = [str(p) for p in stubs]
     if last is None:
@@ -285,5 +289,5 @@ def read_previous(cfg, this_date, outdir, metrics, kind):
             "tasks": merged_board(cfg, last, dailies, this_date)}
     if not (last / "TASKS.md").exists():
         info["tasks"]["note"] = f"no TASKS.md in {last}: the previous weekly left no task board"
-    info["expectations"] = scored(last, kind, metrics)
+    info["expectations"] = scored(last, kind, metrics, indicative)
     return info

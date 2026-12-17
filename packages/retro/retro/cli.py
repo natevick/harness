@@ -1,10 +1,11 @@
 import argparse
+import json
 import os
 import pathlib
 import sys
 import time
 
-from . import adapters, check, collect, driver, gate, runs, selftest
+from . import adapters, check, collect, driver, gate, runs, selftest, steering
 from . import config as configmod
 
 DEFAULT_CONFIG = "~/.harness/retro/config.json"
@@ -35,6 +36,8 @@ def build_parser():
     adjudicate = sub.add_parser("adjudicate")
     adjudicate.add_argument("--date", required=True)
     adjudicate.add_argument("--empty-weeks", type=int, required=True)
+    scorer = sub.add_parser("steering-check")
+    scorer.add_argument("--labels", default=None)
     renew = sub.add_parser("renew")
     renew.add_argument("--date", default=None)
     return parser
@@ -58,6 +61,12 @@ def dispatch(args, cfg):
         if verdict["ok"]:
             print(f"RUN_DIR={verdict['run_dir']}")
         return 0 if verdict["ok"] else 1
+    if args.command == "steering-check":
+        cfg.steering.labels = str(pathlib.Path(args.labels).resolve()) if args.labels \
+            else cfg.steering.labels
+        accuracy = steering.accuracy(cfg)
+        print(json.dumps(accuracy, indent=2))
+        return 0 if accuracy["headline"] else 1
     if args.command == "adjudicate":
         return append_row(cfg, {"date": args.date, "kind": "weekly", "adjudicated": True,
                                 "empty_adopt_weeks_since_renewal": args.empty_weeks})

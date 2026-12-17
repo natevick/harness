@@ -95,11 +95,21 @@ class CollectTest(support.Workspace):
                              assistant(END - 600, tools=1)])
         self.session("agent-1", [assistant(END - 500, tools=4)],
                      folder=self.transcripts / "own" / "subagents")
-        _, outdir = self.collect(self.config())
+        _, outdir = self.collect(self.config(limits={"own_run_head_bytes": 10}))
         manifest = self.manifest(outdir)
         self.assertEqual(manifest["own_run_sessions_excluded"], ["own"])
         self.assertEqual(manifest["metrics"]["subagent_logs"], 0)
         self.assertEqual(manifest["metrics"]["subagent_logs_own_run_excluded"], 1)
+
+    def test_subagent_logs_of_an_idle_own_run_parent_are_excluded_too(self):
+        self.seed_sessions(2)
+        self.session("own", [human(END - 3 * DAY, "a harness-retro-run session")],
+                     mtime=END - 3 * DAY)
+        self.session("agent-1", [assistant(END - 500, tools=4)],
+                     folder=self.transcripts / "own" / "subagents")
+        _, outdir = self.collect(self.config())
+        metrics = self.manifest(outdir)["metrics"]
+        self.assertEqual((metrics["subagent_logs"], metrics["subagent_logs_own_run_excluded"]), (0, 1))
 
     def test_a_queued_operator_message_counts_toward_operator_messages(self):
         self.session("a", busy_session(END - 7200) + [

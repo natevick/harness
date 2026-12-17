@@ -179,6 +179,18 @@ def alert_checks(chk, data, outdir):
     return None
 
 
+def short_form_checks(chk, data, outdir):
+    if not chk.briefing or chk.briefing == "NO_ALERT":
+        return None
+    missing = [e["short"] for e in (data.get("sources") or {}).values()
+               if isinstance(e.get("short"), str) and e["short"] not in chk.briefing]
+    if missing:
+        return fail("the alert does not carry the collector's short form verbatim: "
+                    + "; ".join(repr(m) for m in missing) + ". A headline the operator never "
+                    "sees is not reported")
+    return None
+
+
 def written_letters(chk, outdir):
     floor = chk.cfg.limits.min_report_bytes
     return {p.name[0] for p in outdir.glob("[A-Z]-*.md")
@@ -208,7 +220,8 @@ def check(cfg, briefing, start, end=None, expected_sha=None):
     if error:
         return error
     outdir = manifest.parent
-    for step in (required_files, synthesis_checks, source_checks, alert_checks, report_checks):
+    for step in (required_files, synthesis_checks, source_checks, alert_checks, short_form_checks,
+                 report_checks):
         error = step(chk, data, outdir)
         if error:
             return error

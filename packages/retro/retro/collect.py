@@ -23,24 +23,40 @@ def render_brief(template, outdir, start, end, manifest):
     return text
 
 
-def source_context(cfg, adapter, start, end, scan_result, extra):
-    ctx = {"cfg": cfg, "adapter": adapter, "start": start, "end": end,
-           "sessions": scan_result["sessions"],
+def week_scanner(cfg, adapter, start, end, scan_result):
+    week_start = end - cfg.limits.max_window_days * 86400
+    cache = []
+
+    def get():
+        if start <= week_start:
+            return scan_result
+        if not cache:
+            cache.append(sessions.scan(adapter, pathlib.Path(cfg.transcripts.root), week_start,
+                                       end, cfg))
+        return cache[0]
+
+    return get
+
+
+def source_context(cfg, adapter, start, end, scan_result, extra, week_scan, kind):
+    ctx = {"cfg": cfg, "adapter": adapter, "start": start, "end": end, "kind": kind,
+           "sessions": scan_result["sessions"], "week_scan": week_scan,
            "cursors": {name: runs.measured_cursor(cfg, name, end) for name in sources.REGISTRY}}
     ctx.update(extra)
     return ctx
 
 
-def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra, drift):
+def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra, drift,
+                week_scan):
     week_start = end - cfg.limits.max_window_days * 86400
     if start <= week_start:
         wsessions, wmetrics = scan_result["sessions"], dict(metrics)
     else:
-        wscan = sessions.scan(adapter, pathlib.Path(cfg.transcripts.root), week_start, end, cfg)
+        wscan = week_scan()
         wcuts = sessions.cross_cuts(wscan["sessions"], wscan["subagents"], cfg)
         wmetrics = sessions.session_metrics(wscan["sessions"], wcuts, cfg, drift)
         wresults = sources.run_sources(
-            source_context(cfg, adapter, week_start, end, wscan, extra),
+            source_context(cfg, adapter, week_start, end, wscan, extra, lambda: wscan, "weekly"),
             names=sources.WEEKLY_RECOUNT)
         for name, result in results.items():
             wmetrics.update(wresults.get(name, result)["metrics"])
@@ -64,7 +80,9 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
                                          cfg)
     run_gate = gate.run_gate(cfg, scan_result, clusters, eligible, unread, files_recent,
                              end - start)
-    results = sources.run_sources(source_context(cfg, adapter, start, end, scan_result, extra))
+    week_scan = week_scanner(cfg, adapter, start, end, scan_result)
+    results = sources.run_sources(
+        source_context(cfg, adapter, start, end, scan_result, extra, week_scan, kind))
     drift = sessions.marker_drift(cfg)
     metrics = sessions.session_metrics(scan_result["sessions"], cuts, cfg, drift)
     metrics.update(sources.merged_metrics(results))
@@ -72,14 +90,15 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
     week, scored_metrics = None, metrics
     if kind == "weekly":
         week, scored_metrics = weekly_view(cfg, adapter, start, end, scan_result, metrics,
-                                           results, extra, drift)
+                                           results, extra, drift, week_scan)
         if week["unreadable"]:
             run_gate["ok"] = False
             run_gate["reasons"].append("transcript files in the 7-day recount could not be read: "
                                        + "; ".join(week["unreadable"][:5]))
     for key in ("coverage_pct", "interactive_unread"):
         scored_metrics[key] = run_gate[key]
-    previous = runs.read_previous(cfg, this_date, outdir, scored_metrics, kind)
+    indicative = sources.indicative_metrics(results)
+    previous = runs.read_previous(cfg, this_date, outdir, scored_metrics, kind, indicative)
     verdicts = collections.Counter(r["verdict"] for r in
                                    previous.get("expectations", {}).get("results", []))
     stale = len(previous.get("tasks", {}).get("stale", []))
@@ -102,7 +121,7 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
         "adapter": adapter.name, "run_gate": run_gate, "clusters": clusters,
         "sessions_unread": unread,
         "own_run_sessions_excluded": [s["session"] for s in scan_result["own_run"]],
-        "cross_cuts": cuts, "metrics": scored_metrics,
+        "cross_cuts": cuts, "metrics": scored_metrics, "indicative_metrics": indicative,
         "metrics_window": metrics if kind == "weekly" else None,
         "sources": sources.manifest_entries(results), "alert_known_reasons": alert_reasons,
         "kill_rule": kill, "records_without_timestamp": scan_result["dropped"],
@@ -138,6 +157,8 @@ def report(manifest, verdicts, stale, kill, cfg):
     for name, entry in manifest["sources"].items():
         print(f"  source {name} {entry['status']}"
               + (f" · {len(entry['reasons'])} reasons" if entry["reasons"] else ""))
+        if entry.get("headline_line"):
+            print(f"    {entry['headline_line']}")
     print(f"  previous weekly {manifest['previous_retro'].get('dir') or 'none'} · stale rows "
           f"{stale} · expectations PASS {verdicts['PASS']} FAIL {verdicts['FAIL']} UNMEASURED "
           f"{verdicts['UNMEASURED']} · kill rule streak {kill['consecutive_empty_weeks']}/"

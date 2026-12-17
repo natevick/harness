@@ -4,6 +4,8 @@ import os
 import pathlib
 import re
 
+from . import steering
+
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 SOURCE_SUFFIXES = (".py", ".sh", ".js", ".ts", ".json")
 SKIP_DIRS = ("__pycache__", "tests", "node_modules")
@@ -47,7 +49,7 @@ def new_facts(path):
         "models": collections.Counter(), "tools": collections.Counter(),
         "errors_by_tool": collections.Counter(), "markers": collections.Counter(),
         "commands": collections.Counter(), "error_samples": [], "first_message": None,
-        "is_own_run": False,
+        "is_own_run": False, "turns": [], "turns_without_origin": 0,
     }
 
 
@@ -77,7 +79,9 @@ def scan_session(adapter, path, start, end, cfg):
     facts = new_facts(path)
     tool_names = {}
     unattended = re.compile(cfg.unattended_prompt_regex)
-    first_user_seen = False
+    launcher = re.compile(cfg.launcher_prompt_regex)
+    first_user_seen = blocked = False
+    earlier = []
     for event in adapter.events(path):
         if not first_user_seen and event["role"] in ("human", "synthetic"):
             first_user_seen = True
@@ -100,6 +104,8 @@ def scan_session(adapter, path, start, end, cfg):
         if event["model"]:
             facts["models"][event["model"]] += 1
         tally_event(facts, event, cfg, tool_names)
+        blocked = blocked or any(r["is_error"] and steering.blocked_by(r["text"])
+                                 for r in event["tool_results"])
         if event["role"] not in ("human", "synthetic"):
             continue
         facts["commands"].update(event["commands"])
@@ -112,6 +118,12 @@ def scan_session(adapter, path, start, end, cfg):
             facts["origin"] = "unattended"
         if facts["first_message"] is None and len(event["text"]) > 12:
             facts["first_message"] = event["text"][:220]
+        if not launcher.search(event["text"]):
+            facts["turns_without_origin"] += not event["origin_known"]
+            facts["turns"].append({"epoch": when, "class": steering.classify_turn(
+                event["text"], earlier, blocked)})
+            earlier.append(event["text"])
+        blocked = False
     prefixes = tuple(cfg.transcripts.agent_project_prefixes)
     if facts["project"].startswith(prefixes) and facts["origin"] == "interactive":
         facts["origin"] = "agent"

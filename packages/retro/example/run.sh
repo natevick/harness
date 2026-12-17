@@ -63,4 +63,5 @@ printf '\n== 4. a synthesis, tasks and one cluster report, as the agent would wr
   printf 'Alert: yes — reviewer feedback on one PR\n'; } >"$run_dir/SYNTHESIS.md"
 printf '| id | task | status |\n|---|---|---|\n| T1 | stop claiming a suite passed without running it | todo |\n' >"$run_dir/TASKS.md"
 for _ in $(seq 1 40); do printf 'Session finding with a pointer: demo-session 10:04.\n'; done >"$run_dir/A-demo-app.md"
-"${retro[@]}" check --job-start "$job_start" <<<"One reviewer finding on a PR, see $run_dir"
+shorts="$(python3 -c 'import json,sys; print(" ".join(e["short"] for e in json.load(open(sys.argv[1]))["sources"].values() if "short" in e))' "$run_dir/manifest.json")"
+"${retro[@]}" check --job-start "$job_start" <<<"One reviewer finding on a PR, see $run_dir. $shorts"

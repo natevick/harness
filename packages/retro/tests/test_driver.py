@@ -26,7 +26,9 @@ if mode == "full":
     (outdir / "TASKS.md").write_text(board + "\\n")
     for c in manifest["clusters"]:
         (outdir / c["report"]).write_text("finding " * 200)
-print("NO_ALERT" if manifest["kind"] == "daily" else "weekly headline, see " + str(outdir))
+shorts = " ".join(e["short"] for e in manifest["sources"].values() if "short" in e)
+print("NO_ALERT" if manifest["kind"] == "daily" else "weekly headline, see " + str(outdir)
+      + " " + shorts)
 '''
 NOTIFY = '''import os, sys
 if os.environ.get("NOTIFY_FAIL"):

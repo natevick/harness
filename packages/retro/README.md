@@ -43,6 +43,7 @@ The installer stages `bin/`, `retro/`, `templates/` and `docs/`, writes `config.
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json run
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json adjudicate --date 2026-03-01 --empty-weeks 1
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json renew
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json steering-check --labels labels.jsonl
 ```
 
 Runnable offline example with synthetic transcripts and a fake `gh`: `bash packages/retro/example/run.sh`.
@@ -58,6 +59,8 @@ One JSON file; unknown keys and wrong types are errors, so a typo cannot silentl
 | `timezone`, `weekly_day` | which local date is the weekly run (default `UTC`, `sunday`) |
 | `own_run_marker` | a string in the retro's own prompt, so it never counts itself as evidence |
 | `unattended_prompt_regex` | a first prompt that matches is an unattended job, not the operator. Default matches nothing; the example config shows one convention |
+| `launcher_prompt_regex` | a prompt that matches is a launcher or handoff template, not an operator turn, for steering. Default matches nothing |
+| `steering.*` | `enabled`, the hand-labelled `labels` file and the gate (`min_precision`, `min_recall`, `min_true_steers`). Indicative until a labelled sample clears the gate |
 | `markers`, `marker_source_dir` | strings a guard prints, counted as `marker_<name>`, and the source that must still emit them |
 | `job_logs.dir`, `.glob` | cron or job logs scanned for failures, `command not found` and DID-NOT-RUN |
 | `pr_feedback.*` | author, owner allowlist, trusted bots, `gh` command. Off by default |

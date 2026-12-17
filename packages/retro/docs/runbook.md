@@ -82,6 +82,7 @@ Steps marked **weekly** run only when `manifest.json.kind` is `weekly`; steps ma
    - **Daily: alert only when there is something.** Write one line in `SYNTHESIS.md`, exactly `Alert: no` or `Alert: yes — <reasons>`. `yes` when any of: new task rows (ids above `max_id`) or changed ones; reviewer feedback (`alert_items > 0`); a source UNMEASURED; a **FAIL**, meaning an adjustment from an earlier weekly run that you judge regressed from this window's sessions, with a transcript pointer. Otherwise `no`, and your entire final message is the literal text `NO_ALERT`. The manifest and `SYNTHESIS.md` are still written, which is how a quiet day proves it ran.
    - The check refuses a `manifest.json` that differs from what the collector wrote: the collector records its SHA-256 under `state_dir/manifest-digests/` (outside the agent's write scope) and the driver passes the check its own copy of the digest. A missing or different digest fails the run.
    - The check cross-checks the `Alert:` line, the final message and the collector's own findings (`manifest.alert_known_reasons` and the new task rows in `TASKS.md`). `Alert: no` beside something the collector found, or a mismatch between the line and the final message, fails the run. `Alert: yes` for a reason only you can see (a FAIL) is not checkable by code; it is the one soft spot.
+   - **Every alert carries each source's `short` form verbatim** (`manifest.sources.<name>.short`, for example `steers/task 0.40 (indicative)`), and the synthesis carries its `headline_line`. The check fails an alert that leaves one out, because a measure the operator never sees is not reported.
    - An UNMEASURED PR feedback source alerts even on a quiet day. A fetch that silently failed reads as "no feedback", which is the false clean this job exists to prevent. If it fires more than occasionally, fix the fetch; do not silence the alert.
 
 ## Gates (fixed before any run)
@@ -112,6 +113,21 @@ A threshold chosen after seeing the data is not a threshold. Every value below i
 - **Silence on the PRs is not approval.** A week with no `human` item can mean nobody looked. Say what it measured (counts by tag), not what it means.
 - **UNMEASURED is not zero.** A fetch that timed out says nothing about the PRs. A source that is not configured is `-1`, never `0`.
 - **`operator_messages` is a ceiling, not a count of the operator.** It counts human turns. A session whose first prompt matches `unattended_prompt_regex` is detected and has that turn subtracted, but a headless one-shot launched by some other script is indistinguishable from typing.
+
+## Steering
+
+Steers per task: how often the operator had to correct the agent, per task. A task is an interactive session with at least one genuine operator turn. The count is made in code from the transcript and the model never touches it.
+
+- **A genuine turn** is a user record with `origin.kind` `human` and a `promptSource` of `typed`, `queued`, `suggestion_accepted` or `sdk`, a queued mid-turn operator message, or a record with no origin field (counted in `turns_without_origin`). `isMeta` records, summaries, tag-wrapped records and prompts matching `launcher_prompt_regex` are not turns. When every candidate turn in the window lacks an origin field the source is UNMEASURED, never zero, because injected text cannot be told from typing.
+- **Four classes:** `steer` (a correction, a redirect, a "why did you", or a re-ask that overlaps an earlier turn by token overlap), `ack` (a short approval), `unblock` (an approval right after a tool was blocked, which is neither a steer nor an ack) and `ask`. The rate is `steers_per_task_pct`, an integer percent so a pre-registered expectation can carry it.
+- **It ships labelled INDICATIVE.** The classifier is cue-based and undercounts implicit pushback. It becomes a headline only when it clears a gate that was fixed before any turn was labelled, scored against hand labels. Until then every report says `(indicative)` and an expectation on `steering_steers`, `steers_per_task_pct` or `steers_per_task_7d_pct` scores UNMEASURED, never PASS or FAIL.
+- **How to validate it for your transcripts:**
+  1. Write the gate down first: `steering.min_precision`, `steering.min_recall` and `steering.min_true_steers` (defaults 0.70, 0.60, 8), and commit it before labelling.
+  2. Draw a seeded uniform sample of genuine turns. Do not filter by steer cues: that makes recall unmeasurable.
+  3. Label each by hand into one JSONL row, `{"text": ..., "label": "steer|ask|ack|unblock", "earlier": [...], "blocked": false}`, and point `steering.labels` at the file.
+  4. `retro steering-check` prints precision and recall and exits 0 only above the gate. The collector recomputes the score from the file every run, so a stale claim cannot survive.
+  5. If it fails, revise the cues once, then score on a fresh sample that excludes the turns you fitted to. Fitting to the sample you score on proves nothing.
+- Turn text never reaches the manifest. Only a class and a time are kept per turn.
 
 ## PR feedback
 

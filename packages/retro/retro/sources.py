@@ -1,11 +1,12 @@
-from . import joblogs, prfeedback
+from . import joblogs, prfeedback, steering
 
 REGISTRY = {
     "job_logs": joblogs.collect,
     "pr_feedback": prfeedback.collect,
+    "steering": steering.collect,
 }
 
-WEEKLY_RECOUNT = ("job_logs",)
+WEEKLY_RECOUNT = ("job_logs", "steering")
 STATUSES = ("MEASURED", "UNMEASURED", "DISABLED")
 
 
@@ -29,6 +30,10 @@ def merged_metrics(results):
             raise ValueError(f"source {name} redefines metrics {sorted(clash)}")
         metrics.update(result["metrics"])
     return metrics
+
+
+def indicative_metrics(results):
+    return sorted({name for result in results.values() for name in result.get("indicative", [])})
 
 
 def manifest_entries(results):

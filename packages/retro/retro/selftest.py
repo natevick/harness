@@ -1,6 +1,6 @@
 import types
 
-from . import adapters, gate, joblogs, prfeedback, runs, sessions
+from . import adapters, gate, joblogs, prfeedback, runs, sessions, steering
 
 HUMAN = '{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"no, that is wrong"}}'
 TOOL_RESULT = ('{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user",'
@@ -100,10 +100,20 @@ def trust_cases(failures):
                     if prfeedback.body_trusted(item, trusted) is not want)
 
 
+def steering_cases(failures):
+    cases = [("no, that is not what I asked for", False, "steer"),
+             ("add a timeout to the fetch", False, "ask"),
+             ("approved, ship it", False, "ack"),
+             ("approved", True, "unblock"),
+             ("no, do not", True, "steer")]
+    failures.extend(f"steering class of {text!r} was not {want}" for text, blocked, want in cases
+                    if steering.classify_turn(text, (), blocked) != want)
+
+
 def run():
     failures = []
     for case in (adapter_cases, marker_cases, log_cases, expectation_cases, kill_cases,
-                 trust_cases):
+                 trust_cases, steering_cases):
         case(failures)
     return failures
 

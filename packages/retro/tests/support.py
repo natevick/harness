@@ -27,14 +27,17 @@ def stamp(epoch):
     return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def human(epoch, text):
-    return json.dumps({"type": "user", "timestamp": stamp(epoch),
-                       "message": {"role": "user", "content": text}})
+def human(epoch, text, **extra):
+    record = {"type": "user", "timestamp": stamp(epoch), "origin": {"kind": "human"},
+              "promptSource": "typed", "message": {"role": "user", "content": text}}
+    record.update(extra)
+    return json.dumps(record)
 
 
 def human_blocks(epoch, texts, **extra):
-    record = {"type": "user", "timestamp": stamp(epoch), "message": {
-        "role": "user", "content": [{"type": "text", "text": t} for t in texts]}}
+    record = {"type": "user", "timestamp": stamp(epoch), "origin": {"kind": "human"},
+              "promptSource": "typed", "message": {
+                  "role": "user", "content": [{"type": "text", "text": t} for t in texts]}}
     record.update(extra)
     return json.dumps(record)
 

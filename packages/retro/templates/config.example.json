@@ -9,6 +9,11 @@
   "weekly_day": "sunday",
   "own_run_marker": "harness-retro-run",
   "unattended_prompt_regex": "^\\[unattended\\]",
+  "launcher_prompt_regex": "^(?:Your task brief is|Read /\\S+\\.md)",
+  "steering": {
+    "enabled": true,
+    "labels": null
+  },
   "job_logs": {
     "dir": null,
     "glob": "*.log"

@@ -31,7 +31,14 @@ class CheckCase(support.Workspace):
         if report:
             (outdir / "A-demo.md").write_text("finding " * 200)
 
-    def verdict(self, briefing="NO_ALERT", cfg=None):
+    def shorts(self):
+        newest = max(self.output.glob("retro-*/manifest.json"), key=lambda p: p.stat().st_mtime)
+        entries = json.loads(newest.read_text())["sources"].values()
+        return " ".join(e["short"] for e in entries if "short" in e)
+
+    def verdict(self, briefing="NO_ALERT", cfg=None, bare=False):
+        if briefing.strip() and briefing != "NO_ALERT" and not bare:
+            briefing = f"{briefing} {self.shorts()}"
         return check.check(cfg or self.config(), briefing, self.job_start)
 
     def assertFails(self, verdict, text):
@@ -168,6 +175,19 @@ class AlertTest(CheckCase):
         self.finish(outdir)
         for silent in ("NO_ALERT", "", "  "):
             self.assertFails(self.verdict(silent), "always alerts")
+
+    def test_an_alert_must_carry_each_sources_short_form_verbatim(self):
+        outdir = self.run_collect("weekly")
+        self.finish(outdir)
+        short = self.shorts()
+        self.assertTrue(short)
+        self.assertFails(self.verdict("headline and counts", bare=True), "short form verbatim")
+        self.assertTrue(self.verdict(f"headline {short}", bare=True)["ok"])
+
+    def test_a_quiet_daily_run_needs_no_short_form(self):
+        outdir = self.run_collect()
+        self.finish(outdir)
+        self.assertTrue(self.verdict()["ok"])
 
     def test_a_daily_run_needs_an_alert_line(self):
         outdir = self.run_collect()
