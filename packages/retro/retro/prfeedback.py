@@ -17,6 +17,7 @@ TAGS = ("human", "bot", "self")
 KINDS = ("review", "inline", "issue")
 TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 METRICS = tuple(f"pr_feedback_{tag}" for tag in TAGS)
+REFUSED = re.compile(r"resource not accessible", re.I)
 HALT = re.compile(
     r"rate limit|secondary rate|bad credentials|http 40[13]|authenticat|gh auth login"
     r"|requires authentication|not logged in", re.I)
@@ -27,6 +28,10 @@ class GhError(Exception):
 
 
 class GhHalt(GhError):
+    pass
+
+
+class GhRefused(GhError):
     pass
 
 
@@ -49,6 +54,8 @@ def gh_runner(cfg):
             raise GhHalt(f"cannot run {cfg.pr_feedback.gh_command!r}: {type(exc).__name__}")
         if out.returncode != 0:
             detail = " ".join(out.stderr.split())[:120]
+            if REFUSED.search(out.stderr):
+                raise GhRefused(f"refused on {label} ({detail})")
             if HALT.search(out.stderr) or HALT.search(out.stdout):
                 raise GhHalt(f"credential, rate-limit or auth failure ({detail})")
             raise GhError(f"exit {out.returncode} on {label} :: {detail}")
@@ -81,6 +88,8 @@ class RunGuard:
             if not self.tripped and self.clock() > self.deadline:
                 self.tripped = f"the {self.limits.pr_fetch_deadline}s deadline for the whole " \
                                "fetch passed"
+            if not self.tripped and self.calls >= self.limits.pr_call_budget:
+                self.tripped = f"the {self.limits.pr_call_budget}-call budget for this run is used up"
             if self.tripped:
                 raise GhError(f"{SKIPPED}{self.tripped}")
             self.calls += 1
@@ -90,6 +99,8 @@ class RunGuard:
             return self.runner(path), None
         except GhHalt as exc:
             self.trip(str(exc))
+            raise
+        except GhRefused:
             raise
         except GhError as exc:
             return None, exc
@@ -115,6 +126,18 @@ class RunGuard:
                 self.failures += 1
             raise error
         return value
+
+
+def shared_guard(ctx):
+    shared = ctx["shared"]
+    if "guard" not in shared:
+        shared["guard"] = RunGuard(ctx.get("gh_runner") or gh_runner(ctx["cfg"]),
+                                   ctx["cfg"].limits)
+    return shared["guard"]
+
+
+def repo_of(row):
+    return "/".join(str(row.get("repository_url", "")).split("/")[-2:])
 
 
 def iso_z(epoch):
@@ -203,7 +226,7 @@ def find_prs(run, cfg, start):
     prs, dropped = {}, {}
     for row in search(run, cfg.pr_feedback.author, start - cfg.limits.pr_search_slack,
                       cfg.limits.pr_max_pages):
-        repo = "/".join(str(row.get("repository_url", "")).split("/")[-2:])
+        repo = repo_of(row)
         key = f"{repo}#{row.get('number')}"
         if repo.split("/")[0].lower() not in owners:
             dropped[key] = repo.split("/")[0].lower()
@@ -322,7 +345,8 @@ def collect(ctx):
                 "alert_reasons": [], "files": {}}
     start = ctx["cursor"] if ctx.get("cursor") is not None else ctx["start"]
     start = min(start, ctx["start"])
-    run = RunGuard(ctx.get("gh_runner") or gh_runner(cfg), cfg.limits)
+    run = shared_guard(ctx)
+    calls_before = run.calls
     try:
         reasons, prs, dropped, kept, counts = measure(cfg, run, start, ctx["end"])
     except Exception as exc:
@@ -331,7 +355,7 @@ def collect(ctx):
     status = "UNMEASURED" if reasons else "MEASURED"
     summary = summarise(cfg, reasons, prs, dropped, kept, counts)
     summary.update({"fetch_start_epoch": start, "fetch_end_epoch": ctx["end"],
-                    "calls": run.calls, "file": FILE})
+                    "calls": run.calls - calls_before, "file": FILE})
     alerts = (["pr_feedback_unmeasured"] if reasons else []) + (
         ["pr_feedback_reviewer_items"] if summary["alert_items"] else [])
     metrics = {f"pr_feedback_{t}": summary["items_by_tag"][t] if not reasons else -1 for t in TAGS}

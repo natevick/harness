@@ -10,7 +10,8 @@ Python 3.10+, standard library only. Transcript adapter shipped: Claude Code. Ot
 
 ```text
 retro run
-  collect   transcripts + job logs + PR feedback  ->  manifest.json, BRIEF.md, PR-FEEDBACK.md
+  collect   transcripts + job logs + PR feedback + escaped defects  ->  manifest.json, BRIEF.md,
+            PR-FEEDBACK.md, ESCAPED-DEFECTS.md
             self-test first; the run gate decides DID-NOT-RUN in code
   agent     headless agent reads the manifest, spawns one reader per cluster, writes
             SYNTHESIS.md and TASKS.md; weekly runs score and pre-register
@@ -61,6 +62,7 @@ One JSON file; unknown keys and wrong types are errors, so a typo cannot silentl
 | `unattended_prompt_regex` | a first prompt that matches is an unattended job, not the operator. Default matches nothing; the example config shows one convention |
 | `launcher_prompt_regex` | a prompt that matches is a launcher or handoff template, not an operator turn, for steering. Default matches nothing |
 | `steering.*` | `enabled`, the hand-labelled `labels` file and the gate (`min_precision`, `min_recall`, `min_true_steers`). Indicative until a labelled sample clears the gate |
+| `escaped_defects.enabled` | escaped defects per merged PR. Off by default; uses the `pr_feedback` author, owners and `gh` command |
 | `markers`, `marker_source_dir` | strings a guard prints, counted as `marker_<name>`, and the source that must still emit them |
 | `job_logs.dir`, `.glob` | cron or job logs scanned for failures, `command not found` and DID-NOT-RUN |
 | `pr_feedback.*` | author, owner allowlist, trusted bots, `gh` command. Off by default |

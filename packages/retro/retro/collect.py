@@ -40,7 +40,7 @@ def week_scanner(cfg, adapter, start, end, scan_result):
 
 def source_context(cfg, adapter, start, end, scan_result, extra, week_scan, kind):
     ctx = {"cfg": cfg, "adapter": adapter, "start": start, "end": end, "kind": kind,
-           "sessions": scan_result["sessions"], "week_scan": week_scan,
+           "sessions": scan_result["sessions"], "week_scan": week_scan, "shared": {},
            "cursors": {name: runs.measured_cursor(cfg, name, end) for name in sources.REGISTRY}}
     ctx.update(extra)
     return ctx
@@ -98,6 +98,11 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
     for key in ("coverage_pct", "interactive_unread"):
         scored_metrics[key] = run_gate[key]
     indicative = sources.indicative_metrics(results)
+    history_path = pathlib.Path(cfg.state_dir) / HISTORY_FILE
+    history = gate.read_history(history_path)
+    streaks = {name: gate.unmeasured_streak(history, name, result["status"] == "UNMEASURED")
+               for name, result in results.items()}
+    threshold = cfg.limits.unmeasured_streak_alert
     previous = runs.read_previous(cfg, this_date, outdir, scored_metrics, kind, indicative)
     verdicts = collections.Counter(r["verdict"] for r in
                                    previous.get("expectations", {}).get("results", []))
@@ -105,12 +110,12 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
     pending = {"date": this_date, "kind": kind, "window_start_epoch": start,
                "window_end_epoch": end, "window_days": round((end - start) / 86400, 2),
                "transcripts": run_gate["transcripts_in_window"], "clusters": len(clusters),
-               "stale_rows_previous": stale, "expectations": dict(verdicts)}
-    history_path = pathlib.Path(cfg.state_dir) / HISTORY_FILE
-    kill = gate.kill_rule(gate.read_history(history_path), cfg.limits.kill_after_empty_weeks,
+               "stale_rows_previous": stale, "expectations": dict(verdicts),
+               "sources_unmeasured": [n for n, r in results.items() if r["status"] == "UNMEASURED"]}
+    kill = gate.kill_rule(history, cfg.limits.kill_after_empty_weeks,
                           pending if kind == "weekly" else None)
     alert_reasons = (["window_capped"] if window_source.startswith("capped at") else []) \
-        + sources.alert_reasons(results) \
+        + sources.alert_reasons(results, streaks, threshold) \
         + (["marker_drift"] if drift["drifted"] or drift["unverified"] else [])
     manifest_path = outdir / "manifest.json"
     manifest = {
@@ -123,7 +128,8 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
         "own_run_sessions_excluded": [s["session"] for s in scan_result["own_run"]],
         "cross_cuts": cuts, "metrics": scored_metrics, "indicative_metrics": indicative,
         "metrics_window": metrics if kind == "weekly" else None,
-        "sources": sources.manifest_entries(results), "alert_known_reasons": alert_reasons,
+        "sources": sources.manifest_entries(results, streaks, threshold),
+        "alert_known_reasons": alert_reasons,
         "kill_rule": kill, "records_without_timestamp": scan_result["dropped"],
         "unreadable_transcripts": scan_result["unreadable"], "marker_drift": drift,
         "previous_retro": previous,
@@ -159,6 +165,8 @@ def report(manifest, verdicts, stale, kill, cfg):
               + (f" · {len(entry['reasons'])} reasons" if entry["reasons"] else ""))
         if entry.get("headline_line"):
             print(f"    {entry['headline_line']}")
+        for line in entry["must_say"]:
+            print(f"  !! {line}")
     print(f"  previous weekly {manifest['previous_retro'].get('dir') or 'none'} · stale rows "
           f"{stale} · expectations PASS {verdicts['PASS']} FAIL {verdicts['FAIL']} UNMEASURED "
           f"{verdicts['UNMEASURED']} · kill rule streak {kill['consecutive_empty_weeks']}/"

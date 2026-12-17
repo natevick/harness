@@ -32,6 +32,7 @@ For EACH session in your cluster, extract:
 - Counts, not adjectives. "1 in N", not percentages of percentages.
 - A claim needs a pointer: session id prefix plus timestamp. No pointer, no claim.
 - Do not fix anything. Do not post anywhere. Do not edit an instruction surface, a memory, or a runbook. You write exactly one file.
+- Finding nothing is a valid result. Rank a finding only when it is an obvious issue: something broke, misled the operator, cost real time or money, or will recur. If there is none, say "no obvious issue" and stop. Do not pad the report with nits to fill the sections.
 - Quiet is not clean. If your sessions were mostly unattended jobs with no human in them, say that plainly rather than manufacturing findings, and say how many of your sessions had zero operator messages.
 
 Output: write the full report to `{{OUTDIR}}/<LETTER>-<slug>.md` (your caller gives you the exact filename), then return a COMPACT summary (at most 500 words) to the caller: top findings ranked by cost, each with layer and evidence pointer. No praise, no filler.

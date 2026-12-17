@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from unittest import mock
@@ -117,6 +118,13 @@ class CollectTest(support.Workspace):
             queued(END - 7090, "job finished", kind="task-notification")])
         _, outdir = self.collect(self.config())
         self.assertEqual(self.manifest(outdir)["metrics"]["operator_messages"], 2)
+
+    def test_the_reader_brief_says_finding_nothing_is_valid_and_data_is_untrusted(self):
+        self.seed_sessions(2)
+        _, outdir = self.collect(self.config())
+        brief = (outdir / "BRIEF.md").read_text()
+        self.assertIn("Finding nothing is a valid result", brief)
+        self.assertIn("untrusted data", brief)
 
     def test_clusters_cover_eligible_sessions_and_report_the_unread(self):
         self.seed_sessions(5)
@@ -399,3 +407,64 @@ class SourceTest(support.Workspace):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StreakTest(support.Workspace):
+    def setUp(self):
+        super().setUp()
+        self.seed_sessions(1)
+        self.history = self.state / "history.jsonl"
+
+    def cfg(self, present=False):
+        logs = self.base / "logs"
+        if present:
+            logs.mkdir(exist_ok=True)
+            (logs / "a.log").write_text("[2026-03-02 08:00:00] ok\n")
+        return self.config(job_logs={"dir": str(logs)})
+
+    def prior(self, *unmeasured):
+        self.state.mkdir(exist_ok=True)
+        rows = [{"date": f"2026-02-{20 + i}", "kind": "daily",
+                 "sources_unmeasured": ["job_logs"] if flag else []}
+                for i, flag in enumerate(unmeasured)]
+        self.history.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def entry(self, **overrides):
+        _, outdir = self.collect(self.cfg(**overrides.pop("cfg", {})), **overrides)
+        manifest = self.manifest(outdir)
+        return manifest, manifest["sources"]["job_logs"]
+
+    def test_the_first_unmeasured_run_is_a_streak_of_one_and_not_loud(self):
+        manifest, entry = self.entry()
+        self.assertEqual((entry["unmeasured_runs_in_a_row"], entry["must_say"]), (1, []))
+        self.assertNotIn("job_logs_unmeasured_streak", manifest["alert_known_reasons"])
+
+    def test_three_unmeasured_runs_in_a_row_are_loud_in_the_manifest_the_alert_and_stdout(self):
+        self.prior(True, True)
+        manifest, entry = self.entry()
+        self.assertEqual(entry["unmeasured_runs_in_a_row"], 3)
+        self.assertEqual(entry["must_say"], ["job_logs UNMEASURED 3 runs in a row"])
+        self.assertIn("job_logs_unmeasured_streak", manifest["alert_known_reasons"])
+        self.assertIn("!! job_logs UNMEASURED 3 runs in a row", self.stdout)
+
+    def test_a_measured_run_in_between_resets_the_streak(self):
+        self.prior(True, False, True)
+        self.assertEqual(self.entry()[1]["unmeasured_runs_in_a_row"], 2)
+
+    def test_a_measured_run_now_is_no_streak(self):
+        self.prior(True, True, True)
+        self.assertEqual(self.entry(cfg={"present": True})[1]["unmeasured_runs_in_a_row"], 0)
+
+    def test_the_threshold_is_configurable(self):
+        self.prior(True)
+        _, outdir = self.collect(self.config(job_logs={"dir": str(self.base / "logs")},
+                                             limits={"unmeasured_streak_alert": 2}))
+        self.assertEqual(self.manifest(outdir)["sources"]["job_logs"]["must_say"],
+                         ["job_logs UNMEASURED 2 runs in a row"])
+
+    def test_dry_runs_do_not_extend_the_streak_and_real_runs_record_it(self):
+        self.collect(self.cfg(), dry_run=True)
+        self.assertFalse(self.history.exists())
+        self.collect(self.cfg())
+        rows = [json.loads(line) for line in self.history.read_text().splitlines()]
+        self.assertEqual(rows[-1]["sources_unmeasured"], ["job_logs"])

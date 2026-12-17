@@ -27,6 +27,7 @@ DEFAULTS = {
     "harness_emitted_markers": [],
     "marker_source_dir": None,
     "job_logs": {"dir": None, "glob": "*.log"},
+    "escaped_defects": {"enabled": False},
     "pr_feedback": {
         "enabled": False,
         "author": None,
@@ -54,6 +55,10 @@ DEFAULTS = {
         "pr_retry_budget": 4,
         "pr_failure_budget": 8,
         "pr_fetch_deadline": 300,
+        "pr_call_budget": 400,
+        "unmeasured_streak_alert": 3,
+        "esc_max_cohort": 60,
+        "esc_max_file_calls": 30,
         "pr_cursor_max_days": 7,
         "pr_search_slack": 3600,
         "agent_timeout": 3600,
@@ -129,9 +134,9 @@ def validate(data):
         except (zoneinfo.ZoneInfoNotFoundError, ValueError) as exc:
             raise ConfigError(f"timezone {data['timezone']!r} is not known: {exc}")
     pr = data["pr_feedback"]
-    if pr["enabled"] and not (pr["author"] and pr["owners"]):
-        raise ConfigError("pr_feedback.enabled needs pr_feedback.author and a non-empty "
-                          "pr_feedback.owners allowlist")
+    if (pr["enabled"] or data["escaped_defects"]["enabled"]) and not (pr["author"] and pr["owners"]):
+        raise ConfigError("pr_feedback.enabled and escaped_defects.enabled need "
+                          "pr_feedback.author and a non-empty pr_feedback.owners allowlist")
 
 
 def load(path):

@@ -71,6 +71,19 @@ def read_history(path):
     return [row for row in rows if row is not None]
 
 
+def unmeasured_streak(history, name, unmeasured_now):
+    if not unmeasured_now:
+        return 0
+    streak = 1
+    for row in reversed(history):
+        if row.get("event"):
+            continue
+        if name not in (row.get("sources_unmeasured") or []):
+            break
+        streak += 1
+    return streak
+
+
 def kill_rule(history, limit, pending=None):
     rows = [r for r in history + ([pending] if pending else []) if isinstance(r.get("date"), str)]
     renewals = sorted(r["date"] for r in rows if r.get("event") in KILL_EVENTS)

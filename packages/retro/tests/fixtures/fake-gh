@@ -17,6 +17,9 @@ if not shape_ok:
 if mode == "fail":
     sys.stderr.write("simulated server error\n")
     sys.exit(1)
+if mode == "refused":
+    sys.stderr.write("gh: Resource not accessible by integration (HTTP 403)\n")
+    sys.exit(1)
 if mode == "auth":
     sys.stderr.write("gh: To use GitHub CLI, run: gh auth login\n")
     sys.exit(4)

@@ -7,7 +7,7 @@ from support import END
 
 from retro import prfeedback
 
-LIMITS = type("Limits", (), {"pr_fetch_deadline": 300, "pr_retry_budget": 4,
+LIMITS = type("Limits", (), {"pr_fetch_deadline": 300, "pr_retry_budget": 4, "pr_call_budget": 400,
                              "pr_failure_budget": 8})()
 
 
@@ -153,6 +153,15 @@ class FailClosedTest(PrWorkspace):
         self.assertIn("KeyError", entry["reasons"][0])
 
 
+class RefusalTest(PrWorkspace):
+    def test_a_repo_that_refuses_the_token_is_a_reason_not_a_credential_halt(self):
+        _, manifest = self.run_with("refused")
+        entry = manifest["sources"]["pr_feedback"]
+        self.assertEqual(entry["status"], "UNMEASURED")
+        self.assertIn("refused on search/issues", " ".join(entry["reasons"]))
+        self.assertNotIn("credential", " ".join(entry["reasons"]))
+
+
 class CallShapeTest(PrWorkspace):
     def test_every_call_is_plain_api_get_with_nothing_else(self):
         self.run_with("data")
@@ -220,6 +229,32 @@ class BreakerTest(unittest.TestCase):
                 guard("a")
         self.assertIn("failed calls in one run", guard.tripped)
         self.assertLess(len(calls), 12 * 2)
+
+    def test_the_per_run_call_budget_stops_calls_and_names_itself(self):
+        calls = []
+        limits = type("L", (), {"pr_fetch_deadline": 300, "pr_retry_budget": 4,
+                                "pr_failure_budget": 8, "pr_call_budget": 3})()
+        guard = prfeedback.RunGuard(lambda path: calls.append(path) or {}, limits)
+        for _ in range(3):
+            guard("a")
+        with self.assertRaises(prfeedback.GhError) as raised:
+            guard("a")
+        self.assertIn("3-call budget", str(raised.exception))
+        self.assertEqual(len(calls), 3)
+
+    def test_a_refusal_is_not_a_failure_and_never_trips_the_breaker(self):
+        calls = []
+
+        def runner(path):
+            calls.append(path)
+            raise prfeedback.GhRefused("refused")
+
+        guard = self.guard(runner)
+        for _ in range(12):
+            with self.assertRaises(prfeedback.GhRefused):
+                guard("a")
+        self.assertIsNone(guard.tripped)
+        self.assertEqual((guard.failures, len(calls)), (0, 12))
 
     def test_the_whole_fetch_deadline_trips_the_breaker(self):
         times = iter([0, 301, 301, 301])

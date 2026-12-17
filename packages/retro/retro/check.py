@@ -182,8 +182,10 @@ def alert_checks(chk, data, outdir):
 def short_form_checks(chk, data, outdir):
     if not chk.briefing or chk.briefing == "NO_ALERT":
         return None
-    missing = [e["short"] for e in (data.get("sources") or {}).values()
-               if isinstance(e.get("short"), str) and e["short"] not in chk.briefing]
+    entries = (data.get("sources") or {}).values()
+    required = [e["short"] for e in entries if isinstance(e.get("short"), str)]
+    required += [line for e in entries for line in e.get("must_say") or []]
+    missing = [line for line in required if line not in chk.briefing]
     if missing:
         return fail("the alert does not carry the collector's short form verbatim: "
                     + "; ".join(repr(m) for m in missing) + ". A headline the operator never "

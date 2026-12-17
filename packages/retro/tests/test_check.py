@@ -184,6 +184,18 @@ class AlertTest(CheckCase):
         self.assertFails(self.verdict("headline and counts", bare=True), "short form verbatim")
         self.assertTrue(self.verdict(f"headline {short}", bare=True)["ok"])
 
+    def test_a_streak_of_unmeasured_runs_must_be_said_in_the_alert(self):
+        self.state.mkdir(exist_ok=True)
+        rows = [{"date": f"2026-02-2{i}", "kind": "daily", "sources_unmeasured": ["job_logs"]}
+                for i in range(2)]
+        (self.state / "history.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        cfg = self.config(job_logs={"dir": str(self.base / "absent")})
+        outdir = self.run_collect("weekly", cfg=cfg)
+        self.finish(outdir)
+        self.assertFails(self.verdict("headline", cfg=cfg), "job_logs UNMEASURED 3 runs in a row")
+        said = self.verdict("headline job_logs UNMEASURED 3 runs in a row", cfg=cfg)
+        self.assertTrue(said["ok"], said["message"])
+
     def test_a_quiet_daily_run_needs_no_short_form(self):
         outdir = self.run_collect()
         self.finish(outdir)
