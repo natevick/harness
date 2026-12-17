@@ -32,7 +32,7 @@ check "the schedule line is printed for the operator to add" has "0 9 * * *"
 check "bin/retro is staged and executable" test -x "$home/bin/retro"
 check "the runbook is staged" test -f "$home/docs/runbook.md"
 check "the run prompt is staged" test -f "$home/templates/run-prompt.md"
-check "config.json is written with paths under the target" grep -q "\"output_dir\": \"$home/runs\"" "$home/config.json"
+check "config.json is written with paths under the target" grep -q "\"output_dir\": \"$(cd "$home" && pwd -P)/runs\"" "$home/config.json"
 check "no bytecode is copied" test -z "$(find "$home" -name __pycache__)"
 check "the staged copy proves its own instruments" exit_is 0 "$home/bin/retro" --config "$home/config.json" self-test
 check "an existing install is not replaced without --force" exit_is 3 "$installer" --harness claude-code --target "$home"
