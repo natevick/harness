@@ -43,7 +43,7 @@
       },
       {
         "command": "python3 {{GUARDRAILS}}/adapters/cursor/review_brevity_guard.py",
-        "matcher": "Shell|MCP:.*(slack_send_message|save_comment|save_issue)",
+        "matcher": "Shell|MCP:.*(slack_send_message|save_comment|save_issue|PostComment|EditComment|CreateIssue|UpdateIssue)",
         "timeout": 10,
         "failClosed": true
       },

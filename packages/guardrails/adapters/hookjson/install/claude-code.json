@@ -30,7 +30,7 @@
         ]
       },
       {
-        "matcher": "Bash|mcp__.*(?:slack_send_message|save_comment|save_issue)",
+        "matcher": "Bash|mcp__.*(?:slack_send_message|save_comment|save_issue|PostComment|EditComment|CreateIssue|UpdateIssue)",
         "hooks": [
           {
             "type": "command",

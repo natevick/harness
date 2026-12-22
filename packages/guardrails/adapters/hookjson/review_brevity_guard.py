@@ -11,12 +11,7 @@ def message_verdict(tool, fields):
     if tool.endswith(("slack_send_message", "slack_send_message_draft")):
         return review_brevity.check_message("the Slack message", fields.get("message"))
     if tool.startswith("mcp__linear"):
-        if tool.endswith("save_comment"):
-            return review_brevity.check_message("the Linear comment", fields.get("body"))
-        if tool.endswith("save_issue"):
-            return review_brevity.check_message(
-                "the Linear issue description", fields.get("description")
-            )
+        return review_brevity.check_linear(tool, fields)
     return PASS
 
 

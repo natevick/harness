@@ -311,3 +311,33 @@ def check_message(label, text, budget=MESSAGE_WORDS):
     if overridden() or text is None:
         return PASS
     return verdict_for(offences([(label, text, budget)], []))
+
+
+LINEAR_COMMENT_TOOLS = ("save_comment", "PostComment", "EditComment")
+LINEAR_ISSUE_TOOLS = ("save_issue", "CreateIssue", "UpdateIssue")
+
+
+def written_text(description):
+    if not isinstance(description, list):
+        return description
+    written = []
+    for operation in description:
+        value = operation.get("value") if isinstance(operation, dict) else None
+        if not isinstance(value, str):
+            continue
+        if operation.get("type") == "patch":
+            value = "\n".join(
+                line[1:] for line in value.splitlines() if line.startswith("+")
+            )
+        written.append(value)
+    return "\n".join(written)
+
+
+def check_linear(name, fields):
+    if name.endswith(LINEAR_COMMENT_TOOLS):
+        return check_message("the Linear comment", fields.get("body"))
+    if name.endswith(LINEAR_ISSUE_TOOLS):
+        return check_message(
+            "the Linear issue description", written_text(fields.get("description"))
+        )
+    return PASS

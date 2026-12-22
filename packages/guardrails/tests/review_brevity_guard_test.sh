@@ -179,6 +179,33 @@ check_mcp deny  "save_comment on a second server past 150" \
 check_mcp deny  "save_issue description past 150" mcp__linear__save_issue description "$(words 151)"
 check_mcp allow "save_issue with no description"  mcp__linear__save_issue state Todo
 
+LINEAR=mcp__linear-team
+check_mcp deny  "PostComment past 150"             "${LINEAR}__PostComment" body "$(words 151)"
+check_mcp allow "PostComment at 150"               "${LINEAR}__PostComment" body "$(words 150)"
+check_mcp deny  "EditComment past 150"             "${LINEAR}__EditComment" body "$(words 151)"
+check_mcp deny  "CreateIssue description past 150" "${LINEAR}__CreateIssue" description "$(words 151)"
+check_mcp allow "CreateIssue at 150"               "${LINEAR}__CreateIssue" description "$(words 150)"
+check_mcp allow "CreateIssue with no description"  "${LINEAR}__CreateIssue" title Todo
+check_mcp deny  "UpdateIssue description past 150" "${LINEAR}__UpdateIssue" description "$(words 151)"
+
+check_ops() {
+  local expect="$1" name="$2" ops="$3"
+  record "$name" "$expect" "$(printf '%s' "$ops" | python3 -c '
+import json, sys
+print(json.dumps({"tool_name": "mcp__linear-team__UpdateIssue", "tool_input": {"description": json.load(sys.stdin)}}))
+' | python3 "$HOOK" 2>/dev/null)"
+}
+check_ops deny  "UpdateIssue replace operation past 150" \
+  "[{\"type\":\"replace\",\"value\":\"$(words 151)\"}]"
+check_ops allow "UpdateIssue replace operation at 150" \
+  "[{\"type\":\"replace\",\"value\":\"$(words 150)\"}]"
+check_ops deny  "UpdateIssue patch adding past 150" \
+  "[{\"type\":\"patch\",\"value\":\"@@\\n context\\n+$(words 151)\"}]"
+check_ops allow "UpdateIssue patch with long context, short addition" \
+  "[{\"type\":\"patch\",\"value\":\"@@\\n $(words 400)\\n-$(words 400)\\n+$(words 20)\"}]"
+check_ops allow "UpdateIssue with a malformed operation list" "[7, {\"type\":\"patch\"}]"
+check_mcp allow "ListIssues is a read"             "${LINEAR}__ListIssues" query "$(words 400)"
+
 echo
 echo "── IT STAYS OUT OF THE WAY ──"
 check allow "a plain PR read"          "gh pr view 7 --json headRefOid"
