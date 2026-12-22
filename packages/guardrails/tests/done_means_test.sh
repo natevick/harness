@@ -366,6 +366,19 @@ printf 'from new import double\nassert double(2) == 4\n' > "$PY/tests/test_app.p
 py_run "a test that asserts on a new module passes" 0 ""
 printf 'from new import double\nassert double(2)\n' > "$PY/tests/test_app.py"
 py_run "a truthiness assertion on a new module passes" 0 ""
+printf 'from new import double\nassert double(2) != double(3)\n' > "$PY/tests/test_app.py"
+py_run "an inequality assertion on a new module passes" 0 ""
+printf 'from new import double\nassert len({double(n) for n in range(9)}) == 9\n' > "$PY/tests/test_app.py"
+py_run "a uniqueness assertion on a new module passes" 0 ""
+seen() {
+  PYTHONPATH="$ROOT" python3 -c 'import sys, typing; from guardrails.done import MISSING_NAMES; typing.TYPE_CHECKING = sys.argv[1] == "checker"; scope = {}; exec(MISSING_NAMES % (["double"],), scope); print("__getattr__" in scope)' "$1"
+}
+if [ "$(seen checker) $(seen runtime)" = "False True" ]; then ok "the placeholder is hidden from type checkers"
+else bad "placeholder visibility: checker=$(seen checker) runtime=$(seen runtime)"; fi
+
+py_repo
+printf 'K = 1\n' > "$PY/license_key.py"
+py_run "code named like a license file is not docs" 1 "license_key.py changed with no changed test"
 
 py_repo
 printf 'X = 1\n\ndef inc(n):\n    return n + X\n' > "$PY/app.py"
@@ -377,7 +390,8 @@ py_run "a test that asserts on a new function passes" 0 ""
 py_repo
 printf 'X = 2\n' > "$PY/app.py"
 printf 'import app\nassert app.X == 2\n' > "$PY/tests/test_app.py"
-py_run "a changed constant is reverted and restored" 0 ""
+(cd "$PY" && python3 -m compileall -q --invalidation-mode unchecked-hash app.py)
+py_run "a changed constant is reverted past its cached bytecode" 0 ""
 
 py_repo
 printf 'def first(row):\n    return row["a"]\n' > "$PY/app.py"

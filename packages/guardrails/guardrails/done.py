@@ -19,27 +19,35 @@ TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
 TEST_NAMES = ("test_*", "spec_*", "*_test", "*.test.*", "*.spec.*", "*_test.*", "*_spec.*")
 
 DOC_DIRS = {"doc", "docs"}
-DOC_NAMES = ("*.md", "*.rst", "license*", "licence*", "copying*", "changelog*", "readme*")
+DOC_NAMES = ("*.md", "*.rst") + tuple(
+    stem + suffix
+    for stem in ("license", "licence", "copying", "notice", "changelog", "readme")
+    for suffix in ("", ".txt")
+)
 
 MISSING_NAMES = """
 
-class _Reverted:
-    def __call__(self, *args, **kwargs):
-        return type(self)()
+import typing as _typing
 
-    def __getattr__(self, name):
-        if name.startswith("__"):
-            raise AttributeError(name)
-        return type(self)()
+if not _typing.TYPE_CHECKING:
+    class _Reverted:
+        def __call__(self, *args, **kwargs):
+            return type(self)()
 
-    def __bool__(self):
-        raise AssertionError("reverted code has no truth value")
+        def __getattr__(self, name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            return type(self)()
 
+        def _refuse(self, *args):
+            raise AssertionError("reverted code has no value")
 
-def __getattr__(name):
-    if name in %r:
-        return _Reverted()
-    raise AttributeError(name)
+        __bool__ = __eq__ = __ne__ = __hash__ = _refuse
+
+    def __getattr__(name):
+        if name in %r:
+            return _Reverted()
+        raise AttributeError(name)
 """
 MISSING_SCRIPT = """
 
@@ -442,7 +450,11 @@ def cycle(cwd, product, base, checks):
     parent = tempfile.mkdtemp(prefix="done-means-")
     tree = os.path.join(parent, "tree")
     linked = False
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    env = dict(
+        os.environ,
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONPYCACHEPREFIX=os.path.join(parent, "pycache"),
+    )
     try:
         linked = fill_tree(cwd, tree)
         saved = []
