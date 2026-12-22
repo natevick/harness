@@ -411,6 +411,46 @@ print(json.dumps({"tool_name": "Write", "cwd": "/srv/app", "tool_input": {
 ' | GUARDRAILS_COMMENT_MAX_RUN=3 python3 "$HOOK" 2>/dev/null)"
 
 echo
+echo "DOCSTRING OWNERS — docs pass in a named owner's repo, inline comments never do:"
+git init -q "$TMP/theirs"
+git -C "$TMP/theirs" remote add upstream https://github.com/DocOrg/core.git
+git init -q "$TMP/ours"
+git -C "$TMP/ours" remote add origin https://github.com/someone/docorg.git
+check_owner() {
+  local name="$1" expect="$2" path="$3" content="$4"
+  record "$name" "$expect" "$(write_payload "$TMP/$path" "$content" \
+    | GUARDRAILS_DOCSTRING_OWNERS="docorg" python3 "$HOOK" 2>/dev/null)"
+}
+check_owner_edit() {
+  local name="$1" expect="$2" path="$3" before="$4" after="$5"
+  record "$name" "$expect" "$(python3 -c '
+import json, sys
+print(json.dumps({"tool_name": "Edit", "tool_input": {"file_path": sys.argv[1],
+                  "old_string": sys.argv[2], "new_string": sys.argv[3]}}))
+' "$TMP/$path" "$before" "$after" \
+    | GUARDRAILS_DOCSTRING_OWNERS="docorg" python3 "$HOOK" 2>/dev/null)"
+}
+MODULEDOC=$'defmodule A do\n  @moduledoc """\n  Links people.\n\n  ## Options\n  """\nend'
+JSDOC=$'/**\n * Replaces the prompt.\n */\nexport const a = 1'
+check_owner "a moduledoc with a heading" allow theirs/lib/new/a.ex "$MODULEDOC"
+check_owner "a JSDoc block" allow theirs/a.ts "$JSDOC"
+check_owner "a go doc comment" allow theirs/a.go $'// Link joins a person to an app.\n// It is idempotent.\nfunc Link() {}'
+check_owner "a python docstring" allow theirs/a.py $'def f():\n    """Return the thing."""\n    return 1'
+check_owner "the same moduledoc in another repo" deny ours/a.ex "$MODULEDOC"
+check_owner "the same JSDoc in another repo" deny ours/a.ts "$JSDOC"
+check "the same JSDoc with no owners set" deny "$TMP/theirs/a.ts" "$JSDOC"
+check_owner "an elixir comment after a doc" deny theirs/a.ex "$MODULEDOC"$'\n# why'
+check_owner "a line comment after a JSDoc" deny theirs/a.ts "$JSDOC"$'\n// why'
+check_owner "a plain block comment" deny theirs/a.ts $'/* why */\nconst a = 1'
+check_owner "a go comment that is not a doc" deny theirs/a.go $'// why this exists\nfunc Link() {}'
+check_owner "a go comment inside a function" deny theirs/a.go $'func Link() {\n\t// Link is slow\n\tx()\n}'
+printf '%s\n' "$MODULEDOC" >"$TMP/theirs/disk.ex"
+check_owner_edit "an edit adding a heading inside a doc" allow theirs/disk.ex \
+  '  Links people.' $'  Links people.\n\n  ## Examples'
+check_owner_edit "an edit adding a comment outside the doc" deny theirs/disk.ex \
+  'defmodule A do' $'# why\ndefmodule A do'
+
+echo
 echo "BROKEN INPUT — must never take the turn down:"
 survives() {
   local name="$1" stdin="$2"
