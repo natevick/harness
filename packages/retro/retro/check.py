@@ -185,6 +185,8 @@ def short_form_checks(chk, data, outdir):
     entries = (data.get("sources") or {}).values()
     required = [e["short"] for e in entries if isinstance(e.get("short"), str)]
     required += [line for e in entries for line in e.get("must_say") or []]
+    required += [f"7-day recount of {name} UNMEASURED"
+                 for name in (data.get("week_recount") or {}).get("unmeasured") or {}]
     missing = [line for line in required if line not in chk.briefing]
     if missing:
         return fail("the alert does not carry the collector's short form verbatim: "

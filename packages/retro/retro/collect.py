@@ -63,7 +63,8 @@ def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra, 
         for name, result in results.items():
             wmetrics.update(wresults.get(name, result)["metrics"])
         unmeasured = {name: result["reasons"] for name, result in wresults.items()
-                      if result["status"] == "UNMEASURED"}
+                      if result["status"] == "UNMEASURED"
+                      and results[name]["status"] != "UNMEASURED"}
         wsessions = wscan["sessions"]
     wmetrics["transcripts_in_window"] = len(wsessions)
     unreadable = [] if start <= week_start else wscan["unreadable"]

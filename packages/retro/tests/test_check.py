@@ -5,6 +5,8 @@ import unittest
 from unittest import mock
 
 import support
+from support import END
+from test_escaped import FakeGh, row
 
 from retro import check, runs
 
@@ -175,6 +177,17 @@ class AlertTest(CheckCase):
         self.finish(outdir)
         for silent in ("NO_ALERT", "", "  "):
             self.assertFails(self.verdict(silent), "always alerts")
+
+    def test_a_weekly_alert_must_carry_a_failed_recount(self):
+        cfg = self.config(pr_feedback={"author": "demo-user", "owners": ["demo-org"]},
+                          escaped_defects={"enabled": True}, limits={"pr_call_budget": 20})
+        merged = [row(n, merged=END - 3600 - n) for n in range(1, 4)]
+        outdir = self.run_collect("weekly", cfg, extra={"gh_runner": FakeGh(merged)})
+        self.finish(outdir)
+        self.assertFails(self.verdict("weekly headline", cfg), "7-day recount of escaped_defects")
+        said = "weekly headline. 7-day recount of escaped_defects UNMEASURED."
+        verdict = self.verdict(said, cfg)
+        self.assertTrue(verdict["ok"], verdict["message"])
 
     def test_an_alert_must_carry_each_sources_short_form_verbatim(self):
         outdir = self.run_collect("weekly")

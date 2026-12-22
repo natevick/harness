@@ -182,13 +182,17 @@ def scan(adapter, root, start, end, cfg):
         except OSError as exc:
             unreadable.append(f"{path.name}: {exc.strerror}")
             continue
+        if facts["is_own_run"]:
+            if facts["records_in_window"]:
+                own_run.append(facts)
+            continue
         dropped += facts["records_without_timestamp"]
         in_window += facts["records_in_window"]
         recognised += facts["records_recognised"]
         timestamped += facts["records_timestamped"]
         if facts["records_in_window"] == 0:
             continue
-        (own_run if facts["is_own_run"] else sessions).append(facts)
+        sessions.append(facts)
     subagents = scan_subagents(adapter, root, sub, start, end, cfg,
                                {s["session"] for s in own_run}, {s["session"] for s in sessions},
                                unreadable)
