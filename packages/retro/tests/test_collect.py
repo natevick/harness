@@ -220,13 +220,12 @@ class GateTest(support.Workspace):
 
     def test_the_retros_own_timestamps_do_not_hide_a_schema_change(self):
         self.session("own", busy_session(END - 80000, prompt="a harness-retro-run session"))
-        self.session("a", [line.replace('"timestamp"', '"time"')
-                           for line in busy_session(END - 7200)])
-        code, reasons = self.reasons()
-        self.assertEqual(code, 3)
-        self.assertIn("no parseable timestamp", reasons[0])
+        self.assert_renamed_timestamps_did_not_run()
 
     def test_a_light_day_with_no_parseable_timestamp_is_did_not_run_too(self):
+        self.assert_renamed_timestamps_did_not_run()
+
+    def assert_renamed_timestamps_did_not_run(self):
         self.session("a", [line.replace('"timestamp"', '"time"')
                            for line in busy_session(END - 7200)])
         code, reasons = self.reasons()
