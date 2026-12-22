@@ -262,6 +262,22 @@ cursor_fire done_means_guard.py "$(python3 -c 'import json,sys; print(json.dumps
 if [ ! -s "$TMP/out" ]; then ok "a stop that does not claim done is left alone"
 else bad "quiet stop produced $(cat "$TMP/out")"; fi
 
+claim() {
+  local text="$1" want="$2"
+  cursor_fire done_means_guard.py "$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"stop","status":"completed","session_id":"stop","cwd":sys.argv[1],"text":sys.argv[2]}))' "$PLAIN" "$text")"
+  local got=quiet
+  grep -q "exited" "$TMP/out" && got=claim
+  if [ "$got" = "$want" ]; then ok "'$text' is $want"
+  else bad "'$text' read as $got: $(cat "$TMP/out") err=$(cat "$TMP/err")"; fi
+}
+claim "All done." claim
+claim "Finished." claim
+claim "all finished" claim
+claim "Done. The parser handles empty rows now." claim
+claim "Finished reading the config. Editing next." quiet
+claim "Not all done." quiet
+claim "Two of five are done." quiet
+
 echo "── run reverts the non-test diff itself ──"
 LIVE="$TMP/live"
 plant "$LIVE" "grep -qx 2 src/value.txt"
@@ -304,6 +320,90 @@ cli run "$GREEN" || rc=$?
 shows "restore is checked" "failed after restore"
 if grep -q "grep -qx 1" "$GREEN/test/check.sh"; then ok "the rewrite stays in the copy"
 else bad "live test script was rewritten: $(cat "$GREEN/test/check.sh")"; fi
+
+echo "── a code change needs a changed test, and a test that asserts ──"
+PY="$TMP/py"
+py_repo() {
+  rm -rf "$PY"
+  mkdir -p "$PY/tests"
+  printf 'X = 1\n' > "$PY/app.py"
+  printf 'import app\nassert app.X == 1\n' > "$PY/tests/test_app.py"
+  git -C "$PY" init -q -b main
+  git -C "$PY" config user.email t@example.com
+  git -C "$PY" config user.name t
+  git -C "$PY" add -A
+  git -C "$PY" commit -qm base
+}
+py_run() {
+  local name="$1" want="$2" needle="$3" flag="${4:-}" run="${5:-PYTHONPATH=. python3 tests/test_app.py}"
+  write_spec "$PY/done-means.json" "tests/test_app.py exits 0" "$run" "$flag" ""
+  write_review "$PY/done-means.json" pass
+  rc=0
+  cli run "$PY" || rc=$?
+  if [ "$rc" -eq "$want" ]; then ok "$name"
+  else bad "$name rc=$rc $(cat "$TMP/out")"; fi
+  if [ -n "$needle" ]; then shows "$name: the reason" "$needle"; fi
+}
+
+py_repo
+printf 'X = 1\nY = 2\n' > "$PY/app.py"
+py_run "a code change with no changed test blocks" 1 "app.py changed with no changed test"
+py_run "sabotage false on the check stands that down" 0 "" off
+
+py_repo
+mkdir -p "$PY/docs"
+printf 'note\n' > "$PY/docs/a.txt"
+printf 'note\n' > "$PY/README.md"
+py_run "a docs-only change needs no test" 0 ""
+
+py_repo
+printf 'def double(n):\n    return n * 2\n' > "$PY/new.py"
+printf 'import new\n' > "$PY/tests/test_app.py"
+py_run "a test that only imports the new module blocks" 1 "still passed after reverting"
+printf 'from new import double\ndouble(2)\n' > "$PY/tests/test_app.py"
+py_run "a test that calls new code and asserts nothing blocks" 1 "still passed after reverting"
+printf 'from new import double\nassert double(2) == 4\n' > "$PY/tests/test_app.py"
+py_run "a test that asserts on a new module passes" 0 ""
+printf 'from new import double\nassert double(2)\n' > "$PY/tests/test_app.py"
+py_run "a truthiness assertion on a new module passes" 0 ""
+printf 'from new import double\nassert double(2) != double(3)\n' > "$PY/tests/test_app.py"
+py_run "an inequality assertion on a new module passes" 0 ""
+printf 'from new import double\nassert len({double(n) for n in range(9)}) == 9\n' > "$PY/tests/test_app.py"
+py_run "a uniqueness assertion on a new module passes" 0 ""
+seen() {
+  PYTHONPATH="$ROOT" python3 -c 'import sys, typing; from guardrails.done import MISSING_NAMES; typing.TYPE_CHECKING = sys.argv[1] == "checker"; scope = {}; exec(MISSING_NAMES % (["double"],), scope); print("__getattr__" in scope)' "$1"
+}
+if [ "$(seen checker) $(seen runtime)" = "False True" ]; then ok "the placeholder is hidden from type checkers"
+else bad "placeholder visibility: checker=$(seen checker) runtime=$(seen runtime)"; fi
+
+py_repo
+printf 'K = 1\n' > "$PY/license_key.py"
+py_run "code named like a license file is not docs" 1 "license_key.py changed with no changed test"
+
+py_repo
+printf 'X = 1\n\ndef inc(n):\n    return n + X\n' > "$PY/app.py"
+printf 'from app import inc\n' > "$PY/tests/test_app.py"
+py_run "a test that only imports a new function blocks" 1 "still passed after reverting"
+printf 'from app import inc\nassert inc(1) == 2\n' > "$PY/tests/test_app.py"
+py_run "a test that asserts on a new function passes" 0 ""
+
+py_repo
+printf 'X = 2\n' > "$PY/app.py"
+printf 'import app\nassert app.X == 2\n' > "$PY/tests/test_app.py"
+(cd "$PY" && python3 -m compileall -q --invalidation-mode unchecked-hash app.py)
+py_run "a changed constant is reverted past its cached bytecode" 0 ""
+
+py_repo
+printf 'def first(row):\n    return row["a"]\n' > "$PY/app.py"
+git -C "$PY" commit -qam crash
+printf 'def first(row):\n    return row.get("a")\n' > "$PY/app.py"
+printf 'import app\napp.first({})\n' > "$PY/tests/test_app.py"
+py_run "a regression test for a crash counts the crash as red" 0 ""
+
+py_repo
+printf 'print("ok")\n' > "$PY/tool.py"
+printf 'import subprocess, sys\nsubprocess.run([sys.executable, "tool.py"], check=True)\n' > "$PY/tests/test_app.py"
+py_run "a new script exits non-zero when reverted" 0 ""
 
 PATHS="$TMP/paths"
 mkdir -p "$PATHS/src"
