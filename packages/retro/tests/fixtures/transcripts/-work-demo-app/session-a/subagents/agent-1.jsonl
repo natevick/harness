@@ -1,0 +1,1 @@
+{"type": "assistant", "timestamp": "2026-03-01T10:30:00Z", "message": {"role": "assistant", "model": "demo-model-large", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}}
