@@ -19,13 +19,7 @@ def message_verdict(event):
     name = leaf(event.tool)
     if name.endswith(("slack_send_message", "slack_send_message_draft")):
         return review_brevity.check_message("the Slack message", event.fields.get("message"))
-    if name.endswith("save_comment"):
-        return review_brevity.check_message("the Linear comment", event.fields.get("body"))
-    if name.endswith("save_issue"):
-        return review_brevity.check_message(
-            "the Linear issue description", event.fields.get("description")
-        )
-    return PASS
+    return review_brevity.check_linear(name, event.fields)
 
 
 def main():

@@ -111,6 +111,6 @@ commands. The gap is real: a write routed through any of those three reaches dis
 ## Adapting the MCP matcher
 
 `install/claude-code.json` matches outbound message tools by pattern —
-`Bash|mcp__.*(?:slack_send_message|save_comment|save_issue)` — rather than by one installation's
+`Bash|mcp__.*(?:slack_send_message|save_comment|save_issue|PostComment|EditComment|CreateIssue|UpdateIssue)` — rather than by one installation's
 server names. If your MCP servers expose different tool names, edit that matcher: it is a regular
 expression tested against the tool name, and only the outbound-brevity guard uses it.

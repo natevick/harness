@@ -207,6 +207,9 @@ LONG="$(python3 -c 'print(" ".join(["word"]*180))')"
 MCP="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"preToolUse","tool_name":"MCP:slack_send_message","tool_input":json.dumps({"message":sys.argv[1]})}))' "$LONG")"
 fire review_brevity_guard.py "$MCP"
 record "an over-budget MCP message denies" deny "$(permission)"
+MCP="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"preToolUse","tool_name":"MCP:CreateIssue","tool_input":json.dumps({"description":sys.argv[1]})}))' "$LONG")"
+fire review_brevity_guard.py "$MCP"
+record "an over-budget Linear issue denies" deny "$(permission)"
 
 echo
 echo "── BAD INPUT EXITS 1 SO failClosed CAN BLOCK ──"
