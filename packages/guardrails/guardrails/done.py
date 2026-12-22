@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import symtable
 import tempfile
 from fnmatch import fnmatch
 from pathlib import Path
@@ -16,6 +17,35 @@ PATH_KEYS = {"must_change", "must_not_change"}
 REVIEW_FLAGS = ("observable", "testable", "scoped", "stopping_point")
 TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs"}
 TEST_NAMES = ("test_*", "spec_*", "*_test", "*.test.*", "*.spec.*", "*_test.*", "*_spec.*")
+
+DOC_DIRS = {"doc", "docs"}
+DOC_NAMES = ("*.md", "*.rst", "license*", "licence*", "copying*", "changelog*", "readme*")
+
+MISSING_NAMES = """
+
+class _Reverted:
+    def __call__(self, *args, **kwargs):
+        return type(self)()
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return type(self)()
+
+    def __bool__(self):
+        raise AssertionError("reverted code has no truth value")
+
+
+def __getattr__(name):
+    if name in %r:
+        return _Reverted()
+    raise AttributeError(name)
+"""
+MISSING_SCRIPT = """
+
+if __name__ == "__main__":
+    raise SystemExit("reverted")
+"""
 
 
 def stood_down():
@@ -254,8 +284,8 @@ def path_problems(cwd, data):
     return problems
 
 
-def run_exit(command, cwd):
-    completed = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True)
+def run_exit(command, cwd, env=None):
+    completed = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, env=env)
     return completed.returncode
 
 
@@ -275,6 +305,11 @@ def is_test_path(path, patterns):
     return any(part in TEST_DIRS for part in dirs) or any(fnmatch(base, name) for name in TEST_NAMES)
 
 
+def is_doc_path(path):
+    dirs, base = path.lower().split("/")[:-1], path.lower().split("/")[-1]
+    return any(part in DOC_DIRS for part in dirs) or any(fnmatch(base, name) for name in DOC_NAMES)
+
+
 def meta_paths(cwd, spec):
     return {os.path.relpath(os.path.abspath(path), cwd) for path in meta_files(spec)}
 
@@ -292,7 +327,7 @@ def split_changes(cwd, spec, data):
     meta = meta_paths(cwd, spec)
     tests, product = [], []
     for path in sorted(changed):
-        if path in meta:
+        if path in meta or "__pycache__" in path.split("/"):
             continue
         if is_test_path(path, patterns):
             tests.append(path)
@@ -320,6 +355,33 @@ def put(full, content):
     if parent:
         os.makedirs(parent, exist_ok=True)
     Path(full).write_bytes(content)
+
+
+def module_names(source):
+    try:
+        table = symtable.symtable(source.decode(), "module", "exec")
+    except (SyntaxError, ValueError):
+        return None
+    return {
+        symbol.get_name()
+        for symbol in table.get_symbols()
+        if symbol.is_assigned() or symbol.is_imported()
+    }
+
+
+def reverted_bytes(rel, current, base):
+    if current is None or not rel.endswith(".py"):
+        return base
+    now, before = module_names(current), module_names(base or b"")
+    if now is None or before is None or "__getattr__" in before:
+        return base
+    missing = sorted(name for name in now - before if not name.startswith("__"))
+    if base is not None and not missing:
+        return base
+    tail = MISSING_NAMES % (missing,)
+    if base is None:
+        tail += MISSING_SCRIPT
+    return (base or b"") + tail.encode()
 
 
 def mirror_worktree(src, dst):
@@ -380,6 +442,7 @@ def cycle(cwd, product, base, checks):
     parent = tempfile.mkdtemp(prefix="done-means-")
     tree = os.path.join(parent, "tree")
     linked = False
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     try:
         linked = fill_tree(cwd, tree)
         saved = []
@@ -387,11 +450,11 @@ def cycle(cwd, product, base, checks):
             full = os.path.join(tree, rel)
             current = Path(full).read_bytes() if os.path.isfile(full) else None
             saved.append((full, current))
-            put(full, git_bytes(cwd, base, rel))
-        reds = [run_exit(check["run"], tree) for check in checks]
+            put(full, reverted_bytes(rel, current, git_bytes(cwd, base, rel)))
+        reds = [run_exit(check["run"], tree, env) for check in checks]
         for full, current in saved:
             put(full, current)
-        greens = [run_exit(check["run"], tree) for check in checks]
+        greens = [run_exit(check["run"], tree, env) for check in checks]
         return reds, greens
     finally:
         if linked:
@@ -408,11 +471,17 @@ def sabotage_problems(spec, cwd, data):
     if split is None:
         return ["sabotage: %s" % error] if explicit else []
     base, tests, product = split
-    if not tests and not explicit:
-        return []
     checks = sabotage_checks(data)
     if not checks:
-        return ["sabotage: changed tests have no check to run"]
+        return ["sabotage: changed tests have no check to run"] if tests else []
+    code = [path for path in product if not is_doc_path(path)]
+    if not tests and not explicit:
+        if not code:
+            return []
+        return [
+            "sabotage: %s changed with no changed test; add one, or set sabotage to false on the checks"
+            % ", ".join(code)
+        ]
     if not product:
         return ["sabotage: no non-test diff to revert"]
     try:

@@ -81,7 +81,7 @@ WORK = re.compile(
 )
 
 DONE_CLAIM = re.compile(
-    r"(?:^|\n)\s*done[.!]?\s*(?:\n|$)"
+    r"(?:^|\n)\s*(?:all\s+)?(?:done|finished)(?:[.!](?=\s|$)|[ \t]*(?=\n|$))"
     r"|\b(?:this is done|task is done|work is done|ready for review|ready to merge|"
     r"all checks pass|i am done|i(?:'|’)m done)\b",
     re.I,
