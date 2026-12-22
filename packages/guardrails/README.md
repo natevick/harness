@@ -124,6 +124,7 @@ pass/fail summary — a suite that reports nothing because it ran nothing.
 | `GUARDRAILS_BREVITY_FLUSH_WAIT` | `2` | seconds to wait for a transcript flush |
 | `GUARDRAILS_COMMENT_MAX_RUN` | `0` | longest run of added comment lines allowed |
 | `GUARDRAILS_COMMENT_EXEMPT` | `/tmp/` | colon-separated exempt path prefixes |
+| `GUARDRAILS_DOCSTRING_OWNERS` | unset | comma-separated GitHub owners; docstrings (Elixir, Python, JSDoc, Go) are allowed in a checkout with a remote under one of them, inline comments still are not |
 | `GUARDRAILS_PR_BODY_WORDS` | `400` | PR body budget |
 | `GUARDRAILS_REVIEW_BODY_WORDS` | `200` | review body budget |
 | `GUARDRAILS_REVIEW_COMMENT_WORDS` | `150` | inline review comment budget |

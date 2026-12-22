@@ -2,6 +2,7 @@ import difflib
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 
 from . import PASS, deny
@@ -63,6 +64,20 @@ ALL_PREFIXES = [HASH, SLASH, BLOCK, DASH, XML]
 
 DOCSTRING_EXTENSIONS = {"py"}
 RUBY_EXTENSIONS = {"rb", "rake", "gemspec", "ru"}
+ELIXIR_EXTENSIONS = {"ex", "exs"}
+JSDOC_EXTENSIONS = {"js", "mjs", "cjs", "jsx", "ts", "tsx"}
+
+DOCSTRING_OWNERS = {
+    owner.strip().lower()
+    for owner in os.environ.get("GUARDRAILS_DOCSTRING_OWNERS", "").split(",")
+    if owner.strip()
+}
+REMOTE_OWNER = re.compile(r"github\.com[:/]([^/\s]+)/", re.I)
+ELIXIR_DOC = re.compile(r"^@(?:module|type|short)?doc\s+(?:~[sS])?(\x22{3}|\x27{3})")
+JSDOC = re.compile(r"^/\*\*(?!/)")
+GO_DECLARATION = re.compile(
+    r"^(?:func\s+(?:\([^)]*\)\s*)?|type\s+|var\s+|const\s+|package\s+)([A-Za-z_]\w*)"
+)
 
 PRAGMAS = (
     "frozen_string_literal", "encoding", "coding", "typed:", "rubocop:", "noqa",
@@ -384,12 +399,89 @@ def patch_units(patch, cwd=None):
     return units
 
 
+def doc_opener(stripped, extension):
+    if extension in JSDOC_EXTENSIONS:
+        return ("*/", 3) if JSDOC.match(stripped) else None
+    if extension in ELIXIR_EXTENSIONS:
+        match = ELIXIR_DOC.match(stripped)
+    elif extension in DOCSTRING_EXTENSIONS:
+        match = DOCSTRING.match(stripped)
+    else:
+        return None
+    return (match.group(1), match.end()) if match else None
+
+
+def go_doc_lines(lines):
+    found = set()
+    block = []
+    for index, line in enumerate(lines):
+        if line.startswith("//"):
+            block.append(index)
+            continue
+        declaration = GO_DECLARATION.match(line)
+        if block and declaration:
+            name = declaration.group(1)
+            expected = ["Package", name] if line.startswith("package") else [name]
+            if lines[block[0]][2:].split()[: len(expected)] == expected:
+                found.update(block)
+        block = []
+    return found
+
+
+def docstring_lines(text, path):
+    extension = extension_of(path)
+    lines = text.split("\n")
+    if extension == "go":
+        return go_doc_lines(lines)
+    found = set()
+    terminator = None
+    for index, line in enumerate(lines):
+        body = line.strip()
+        if terminator is None:
+            opener = doc_opener(body, extension)
+            if opener is None:
+                continue
+            terminator, start = opener
+            body = body[start:]
+        found.add(index)
+        if terminator in body:
+            terminator = None
+    return found
+
+
+def docstrings_welcome(path):
+    if not DOCSTRING_OWNERS:
+        return False
+    folder = os.path.dirname(path)
+    while folder and not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    try:
+        remotes = subprocess.run(
+            ["git", "-C", folder or ".", "remote", "-v"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(owner.lower() in DOCSTRING_OWNERS for owner in REMOTE_OWNER.findall(remotes))
+
+
+def without_docstrings(hits, path, old, new):
+    before, found, after = disk_text(path).partition(old) if old else ("", "", "")
+    if not found:
+        before, after = "", ""
+    documented = docstring_lines(before + new + after, path)
+    offset = before.count("\n")
+    return [index for index in hits if index + offset not in documented]
+
+
 def check_units(units):
     problems = []
     for path, old, new in units:
         if not path or exempt(path) or not new or not language_known(path):
             continue
         hits = sorted(added_indices(old, new) & comment_lines(new, path))
+        if hits and docstrings_welcome(path):
+            hits = without_docstrings(hits, path, old, new)
         if not hits:
             continue
         run, start = longest_run(hits)
