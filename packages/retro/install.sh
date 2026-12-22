@@ -4,6 +4,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 home_dir="${HARNESS_RETRO_HOME:-$HOME/.harness/retro}"
 harness=""
+marker=".harness-retro-install"
 force=0
 
 usage() {
@@ -58,7 +59,7 @@ fi
 home_dir="$real_home"
 
 if [ -n "$(ls -A "$home_dir")" ]; then
-  if [ ! -f "$home_dir/retro/cli.py" ]; then
+  if [ ! -f "$home_dir/$marker" ]; then
     printf '%s is not empty and is not a retro install; nothing was changed\n' "$home_dir" >&2
     exit 3
   fi
@@ -71,6 +72,7 @@ fi
 rm -rf "${home_dir:?}/bin" "${home_dir:?}/retro" "${home_dir:?}/templates" "${home_dir:?}/docs"
 cp -R "$here/bin" "$here/retro" "$here/templates" "$here/docs" "$home_dir/"
 cp "$here/README.md" "$home_dir/README.md"
+printf 'staged by packages/retro/install.sh\n' >"$home_dir/$marker"
 find "$home_dir" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 if [ -e "$home_dir/config.json" ]; then

@@ -49,13 +49,20 @@ def queued(epoch, text, kind="human", source="src-1", mode="prompt", uuid=None):
                                       "origin": {"kind": kind}}})
 
 
-def assistant(epoch, tools=0, text=None, model="demo-model"):
+def screenshot(epoch, text):
+    record = json.loads(human_blocks(epoch, [text]))
+    record["message"]["content"].insert(0, {"type": "image", "source": {"type": "base64"}})
+    return json.dumps(record)
+
+
+def assistant(epoch, tools=0, text=None, model="demo-model", message_id=None):
     blocks = [{"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {}}
               for i in range(tools)]
     if text:
         blocks.append({"type": "text", "text": text})
     return json.dumps({"type": "assistant", "timestamp": stamp(epoch),
-                       "message": {"role": "assistant", "model": model, "content": blocks}})
+                       "message": {"role": "assistant", "model": model, "content": blocks,
+                                   **({"id": message_id} if message_id else {})}})
 
 
 def tool_error(epoch, tool_id="t0", text="boom"):

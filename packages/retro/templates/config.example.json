@@ -29,8 +29,8 @@
   },
   "agent_command": [
     "claude", "-p", "{prompt}", "--allowedTools",
-    "Read", "Glob", "Grep", "Agent", "Edit({output_dir}/**)",
-    "Bash(python3:*)", "Bash(jq:*)", "Bash(date:*)", "Bash(wc:*)", "Bash(ls:*)", "Bash(stat:*)",
+    "Read", "Glob", "Grep", "Agent", "Edit(/{output_dir}/**)",
+    "Bash(jq:*)", "Bash(date:*)", "Bash(wc:*)", "Bash(ls:*)", "Bash(stat:*)",
     "Bash(grep:*)", "Bash(head:*)", "Bash(tail:*)"
   ],
   "notify_command": null

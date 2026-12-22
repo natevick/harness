@@ -57,6 +57,17 @@ check "--force does not override that refusal" exit_is 3 "$installer" --harness 
 check "the user's files survive --force" untouched
 check "nothing was staged into the user's directory" test ! -e "$user/retro"
 
+lookalike="$tmp/lookalike"
+mkdir -p "$lookalike/retro" "$lookalike/docs"
+printf 'mine' >"$lookalike/retro/cli.py"
+printf 'mine' >"$lookalike/docs/design.md"
+check "a project that only looks like a retro install is refused, even with --force" exit_is 3 "$installer" --harness claude-code --target "$lookalike" --force
+check "that project's files survive" test "$(cat "$lookalike/retro/cli.py" "$lookalike/docs/design.md")" = minemine
+source_copy="$tmp/source"
+cp -R "$here/.." "$source_copy"
+check "the package source is refused as a target" exit_is 3 "$source_copy/install.sh" --harness claude-code --target "$source_copy" --force
+check "the package source survives" test -f "$source_copy/retro/cli.py"
+
 fake_home="$tmp/fakehome"
 mkdir -p "$fake_home/docs"
 printf 'mine' >"$fake_home/docs/notes.md"

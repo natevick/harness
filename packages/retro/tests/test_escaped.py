@@ -19,9 +19,11 @@ def row(number, title="a change", body="", created=END - 7200, merged=None, repo
 
 
 class FakeGh:
-    def __init__(self, rows, status=None, runs=None, files=None, refuse=(), fail=(), halt=None):
+    def __init__(self, rows, status=None, runs=None, files=None, refuse=(), fail=(), halt=None,
+                 check_total=0):
         self.rows, self.status, self.runs = rows, status or {}, runs or {}
         self.files, self.refuse, self.fail, self.halt = files or {}, refuse, fail, halt
+        self.check_total = check_total
         self.calls = []
 
     def __call__(self, path):
@@ -43,7 +45,8 @@ class FakeGh:
         sha = parts[-2]
         if parts[-1] == "status":
             return self.status.get(sha, {"total_count": 1, "state": "success", "statuses": []})
-        return {"check_runs": self.runs.get(sha, [])}
+        found = self.runs.get(sha, [])
+        return {"check_runs": found, "total_count": max(self.check_total, len(found))}
 
     def searches(self):
         return [urllib.parse.unquote(c) for c in self.calls if c.startswith("search/")]
@@ -110,7 +113,21 @@ class DefectKindsTest(EscapedCase):
         self.assertEqual(self.measure(FakeGh([row(1, merged=MERGED - 600)],
                                              status={"h1": after}))[1]["by_kind"]["merged_red"], 0)
 
-    def test_check_runs_are_read_only_when_a_commit_has_no_statuses(self):
+    def test_a_green_status_never_hides_a_red_check_run(self):
+        red = [{"status": "completed", "conclusion": "failure", "completed_at": support.stamp(MERGED)}]
+        entry = self.measure(FakeGh([row(1, merged=MERGED - 600)], runs={"m1": red}))[1]
+        self.assertEqual((entry["by_kind"]["main_red"], entry["escaped_defects"]), (1, 1))
+
+    def test_a_green_status_beside_a_running_check_is_no_verdict(self):
+        running = [{"status": "in_progress", "conclusion": None}]
+        entry = self.measure(FakeGh([row(1, merged=MERGED - 600)], runs={"m1": running}))[1]
+        self.assertEqual((entry["escaped_defects"], entry["ci_verdict_prs"]), (0, 0))
+
+    def test_check_runs_past_the_first_page_are_no_verdict_not_green(self):
+        fake = FakeGh([row(1, merged=MERGED - 600)], check_total=101)
+        self.assertEqual(self.measure(fake)[1]["ci_verdict_prs"], 0)
+
+    def test_check_runs_are_read_when_a_commit_has_no_statuses(self):
         none = {"total_count": 0, "state": "pending", "statuses": []}
         red = [{"status": "completed", "conclusion": "failure", "completed_at": support.stamp(MERGED)}]
         fake = FakeGh([row(1, merged=MERGED - 600)], status={"m1": none, "h1": none},
@@ -182,6 +199,16 @@ class FailClosedTest(EscapedCase):
         self.assertUnmeasured(fake, "budget for this run is used up",
                               self.cfg(limits={"pr_call_budget": 6}))
         self.assertEqual(len(fake.calls), 6)
+
+    def test_the_weekly_recount_draws_on_the_same_budget_and_its_failure_alerts(self):
+        fake = FakeGh([row(n, merged=MERGED - n) for n in range(1, 4)])
+        manifest, entry, _ = self.measure(fake, self.cfg(limits={"pr_call_budget": 20}),
+                                          kind="weekly")
+        self.assertEqual((entry["status"], len(fake.calls)), ("MEASURED", 20))
+        self.assertEqual(manifest["metrics"]["escaped_defects"], -1)
+        self.assertEqual(list(manifest["week_recount"]["unmeasured"]), ["escaped_defects"])
+        self.assertIn("escaped_defects_recount_unmeasured", manifest["alert_known_reasons"])
+        self.assertIn("7-day recount of escaped_defects UNMEASURED", self.stdout)
 
     def test_pr_feedback_and_escaped_defects_share_one_call_budget(self):
         rows = [row(n, merged=MERGED - n) for n in range(1, 4)]

@@ -82,6 +82,7 @@ origin_known  True when the record says where the prompt came from
 queued      True for a message the operator queued while the agent was mid-turn
 source_uuid the uuid a queued message was delivered under, used to count it once
 model       the model that answered, or None
+message_id  the response a record belongs to, or None; records that share one are one model call
 uuid, parent, commands
 tool_uses   [{id, name}]
 tool_results [{id, is_error, text}]

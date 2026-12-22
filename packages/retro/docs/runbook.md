@@ -18,7 +18,7 @@ The recursive part is the point: last week's retro pre-registered what its adjus
 
 ## Boundaries
 
-1. **The retro never writes to an instruction surface.** Not the agent's instruction files, skills, hooks, settings, runbooks or memory. It writes exactly two places: its own run directory under `output_dir`, and the history file under `state_dir`. Every proposed change goes in `TASKS.md` for the operator to dispatch. The shipped allowlist grants `Edit(<output_dir>/**)` and no `Write(...)` rule: In an observed headless Claude Code run, the harness reported that a path-scoped `Write(...)` rule "is not matched by file permission checks" and that only `Edit(path)` rules are, so a scoped `Write` grant is not a boundary, only a false comfort. A shell heredoc also bypasses any write hook, so this boundary is a rule the job must keep, not a wall it cannot cross.
+1. **The retro never writes to an instruction surface.** Not the agent's instruction files, skills, hooks, settings, runbooks or memory. It writes exactly two places: its own run directory under `output_dir`, and the history file under `state_dir`. Every proposed change goes in `TASKS.md` for the operator to dispatch. The shipped allowlist grants `Edit(//<output_dir>/**)`, no `Write(...)` rule and no interpreter. The two slashes matter: with one, the path is read against the working directory and the write is denied. An approved `python3` could write anywhere and reach the network. In an observed headless Claude Code run, the harness reported that a path-scoped `Write(...)` rule "is not matched by file permission checks" and that only `Edit(path)` rules are, so a scoped `Write` grant is not a boundary, only a false comfort. A shell heredoc also bypasses any write hook, so this boundary is a rule the job must keep, not a wall it cannot cross.
 2. **Do not fix what you find.** Report it. A retro that also repairs stops being a retro, and its own repairs become next week's unmeasured adjustments.
 3. **Never post anything externally.** No PR comments, chat messages or email. Files and the alert only.
 4. **Cluster readers are subagents on a strong model; the synthesis is the main session.** Reading is parallel; judging across clusters is one pass and needs the better judgment.
@@ -97,7 +97,7 @@ A threshold chosen after seeing the data is not a threshold. Every value below i
 | 0 transcripts over a window of `empty_window_floor_hours` or more (off by default; set it if the agent runs every day) | DID-NOT-RUN | a day with no transcript at all means the instrument read the wrong place |
 | window empty or reversed | DID-NOT-RUN | a clock step or a future anchor |
 | fewer than `quiet_below_transcripts` (5) | `run_gate.quiet`, not a failure | a quiet day proves nothing; it is a legitimate run |
-| more than 100 records dropped and none carried a timestamp | DID-NOT-RUN | the transcript schema changed and the job is measuring nothing |
+| records were dropped and none carried a timestamp | DID-NOT-RUN | the transcript schema changed and the job is measuring nothing |
 | a transcript file that cannot be read | DID-NOT-RUN | the window was not read |
 | cluster reports written is below `len(clusters)` | check fails | a reader that returned nothing leaves part of the window unread |
 | `SYNTHESIS.md` under 400 bytes (daily) or 800 (weekly) | check fails | no synthesis is not a pass |
@@ -137,7 +137,7 @@ Defects that escaped to a merged PR, per merged PR: `escaped_defects / merged_pr
 
 A defect belongs to the window in which its evidence appears, so a revert on day 3 is counted on day 3 and never lost. The merged PR it repairs may be up to 7 days older than the window. Each defect is counted once per (merged PR, evidence), by the strongest rule.
 
-1. `main_red`: a PR merged in the window whose merge commit's combined status is `failure` or `error`, or, when it has no statuses, whose check runs include a completed `failure` or `timed_out`. Pending, cancelled, skipped and neutral are not red.
+1. `main_red`: a PR merged in the window whose merge commit's combined status is `failure` or `error`, or whose check runs include a completed `failure` or `timed_out`. Pending, cancelled, skipped and neutral are not red. A commit with more than 100 check runs and no red one on the first page has no verdict.
 2. `merged_red`: the same read on the PR's head commit, counting only a failure at or before the merge.
 3. `revert`: a PR created in the window, after the merge and within 7 days, titled `Revert "<the merged PR's title>"` or naming the merged PR as `#N`, `owner/repo#N` or its URL with `Revert` in the title.
 4. `fix_forward_ref`: a PR created in the window, within 7 days, that names the merged PR as above and says fix, fixes, fixed, hotfix, regression, broke or broken in its title or in the 60 characters before the reference.
@@ -147,6 +147,7 @@ A defect belongs to the window in which its evidence appears, so a revert on day
 
 - **Fail closed:** a failed search, `pulls/N` or status read, a tripped breaker, the call budget, more merged PRs than `limits.esc_max_cohort` or file reads past `limits.esc_max_file_calls` read UNMEASURED with the reasons, and every metric is `-1`. It never samples. A read refused with "Resource not accessible" is not UNMEASURED: it lowers `ci_verdict_prs`, which the headline states, and is never read as green.
 - **Cursor and budget:** like PR feedback, the fetch starts at the end of the last MEASURED fetch (capped at `pr_cursor_max_days`), and it draws on the same per-run call budget.
+- **Named blind spot:** only PRs by `pr_feedback.author` are searched, so a revert or fix opened by anyone else is not counted.
 - **Named false positives:** one defect in one PR is 100%, so read the counts beside the rate and use the 7-day figure for a trend. A merged PR with no readable CI contributes no red verdict, and the headline says how many had one. A merge commit can inherit a check that was already red, and a flaky check that passed on rerun reads green; neither is corrected. `fix_forward_files` is cheap to trigger in a file every PR touches, so read the list before believing the count. A fix PR that names yours counts even when the fault was in a dependency: the link is the evidence, not the cause. A rate above 1.00 is possible (one PR with a red main and a revert); `escaped_prs` counts distinct PRs.
 
 ## PR feedback

@@ -81,7 +81,7 @@ def scan_session(adapter, path, start, end, cfg):
     unattended = re.compile(cfg.unattended_prompt_regex)
     launcher = re.compile(cfg.launcher_prompt_regex)
     first_user_seen = blocked = False
-    earlier = []
+    earlier, answered = [], set()
     for event in adapter.events(path):
         if not first_user_seen and event["role"] in ("human", "synthetic"):
             first_user_seen = True
@@ -101,7 +101,9 @@ def scan_session(adapter, path, start, end, cfg):
             facts["first_record"], when)
         facts["last_record"] = when if facts["last_record"] is None else max(
             facts["last_record"], when)
-        if event["model"]:
+        message_id = event.get("message_id")
+        if event["model"] and (not message_id or message_id not in answered):
+            answered.add(message_id)
             facts["models"][event["model"]] += 1
         tally_event(facts, event, cfg, tool_names)
         blocked = blocked or any(r["is_error"] and steering.blocked_by(r["text"])

@@ -18,7 +18,7 @@ def run_gate(cfg, scan_result, clusters, eligible, unread, files_recent, window_
         reasons.append(f"no transcript file exists under {cfg.transcripts.root} with a "
                        f"modification time in the last {cfg.limits.blind_window_days} days: the "
                        "instrument is blind, so nothing about this window is clean")
-    if scan_result["timestamped"] == 0 and scan_result["dropped"] > 100:
+    if scan_result["timestamped"] == 0 and scan_result["dropped"] > 0:
         reasons.append(f"{scan_result['dropped']} records were dropped for carrying no parseable "
                        "timestamp and none carried one: the transcript schema changed and this "
                        "job is measuring nothing")

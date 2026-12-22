@@ -21,6 +21,21 @@ class CollectTest(support.Workspace):
         self.assertEqual(metrics["operator_messages"], 3)
         self.assertEqual(metrics["transcripts_in_window"], 2)
 
+    def test_a_typed_turn_with_a_screenshot_is_an_operator_message(self):
+        self.session("a", busy_session(END - 7200)
+                     + [support.screenshot(END - 7000, "no, the button is still broken")])
+        _, outdir = self.collect(self.config())
+        self.assertEqual(self.manifest(outdir)["metrics"]["operator_messages"], 2)
+
+    def test_a_response_written_as_several_records_is_one_model_call(self):
+        self.session("a", [support.human(END - 7200, "please do the thing"),
+                           assistant(END - 7199, text="on it", message_id="m1"),
+                           assistant(END - 7198, tools=3, message_id="m1"),
+                           assistant(END - 7197, tools=3, message_id="m2")])
+        _, outdir = self.collect(self.config())
+        metrics = self.manifest(outdir)["metrics"]
+        self.assertEqual((metrics["model_calls_total"], metrics["tool_calls"]), (2, 6))
+
     def test_synthetic_list_form_records_do_not_inflate_the_operator_count(self):
         lines = [human(END - 7200, "please fix the parser"),
                  support.human_blocks(END - 7190, ["<system-reminder>r</system-reminder>"]),
@@ -199,6 +214,13 @@ class GateTest(support.Workspace):
 
     def test_no_parseable_timestamp_is_did_not_run(self):
         self.session("a", ['{"type":"user","message":{"role":"user","content":"hi"}}'] * 120)
+        code, reasons = self.reasons()
+        self.assertEqual(code, 3)
+        self.assertIn("no parseable timestamp", reasons[0])
+
+    def test_a_light_day_with_no_parseable_timestamp_is_did_not_run_too(self):
+        self.session("a", [line.replace('"timestamp"', '"time"')
+                           for line in busy_session(END - 7200)])
         code, reasons = self.reasons()
         self.assertEqual(code, 3)
         self.assertIn("no parseable timestamp", reasons[0])

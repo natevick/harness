@@ -46,7 +46,7 @@ def is_user_turn(rec):
         return False
     content = message.get("content")
     if isinstance(content, list):
-        return not any(isinstance(item, dict) and item.get("type") in ("tool_result", "image")
+        return not any(isinstance(item, dict) and item.get("type") == "tool_result"
                        for item in content)
     return True
 
@@ -152,6 +152,7 @@ class ClaudeCode:
         rec = parse_record(line)
         if rec is None:
             return {"when": None, "role": "other", "raw": line, "text": "", "model": None,
+                    "message_id": None,
                     "uuid": None, "parent": None, "commands": [], "tool_uses": [],
                     "tool_results": [], "origin_known": False, "queued": False,
                     "source_uuid": None}
@@ -171,9 +172,10 @@ class ClaudeCode:
                 tool_results.append({"id": block.get("tool_use_id"),
                                      "is_error": bool(block.get("is_error")),
                                      "text": joined(texts(block.get("content")))})
-        model = message.get("model")
+        model, message_id = message.get("model"), message.get("id")
         return {"when": epoch_of(rec.get("timestamp")), "role": role, "raw": line, "text": text,
                 "model": model if isinstance(model, str) and model else None,
+                "message_id": message_id if isinstance(message_id, str) else None,
                 "uuid": rec.get("uuid"), "parent": rec.get("parentUuid"),
                 "commands": COMMAND.findall(line) if role in ("human", "synthetic") else [],
                 "tool_uses": tool_uses, "tool_results": tool_results,

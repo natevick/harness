@@ -152,10 +152,10 @@ class PromptTest(unittest.TestCase):
         self.assertIn(defaults, driver.render_prompt(pathlib.Path("/x")))
 
     def test_placeholders_are_substituted_in_the_agent_command(self):
-        cfg = mock.Mock(agent_command=["a", "{prompt}", "{prompt_file}", "Edit({output_dir}/**)"],
+        cfg = mock.Mock(agent_command=["a", "{prompt}", "{prompt_file}", "Edit(/{output_dir}/**)"],
                         output_dir="/runs")
         self.assertEqual(driver.agent_argv(cfg, "P", pathlib.Path("/f"), pathlib.Path("/o")),
-                         ["a", "P", "/f", "Edit(/runs/**)"])
+                         ["a", "P", "/f", "Edit(//runs/**)"])
 
     def test_the_prompt_names_the_run_directory_and_the_runbook(self):
         text = driver.render_prompt(pathlib.Path("/runs/retro-1"))

@@ -83,13 +83,12 @@ def runs_red(check_runs, until):
 
 def ci_state(run, pr, sha, until=None):
     try:
-        status = run(f"repos/{pr['repo']}/commits/{sha}/status")
+        status = run(f"repos/{pr['repo']}/commits/{sha}/status?per_page=100")
         if not isinstance(status, dict):
             raise GhError(f"status of {pr['key']} was not an object")
-        if status.get("total_count"):
-            if status_red(status, until):
-                return "red"
-            return "pending" if status.get("state") == "pending" else "green"
+        has_status = bool(status.get("total_count"))
+        if has_status and status_red(status, until):
+            return "red"
         found = run(f"repos/{pr['repo']}/commits/{sha}/check-runs?per_page=100")
         check_runs = found.get("check_runs") if isinstance(found, dict) else None
         if check_runs is None:
@@ -98,9 +97,12 @@ def ci_state(run, pr, sha, until=None):
         return "unreadable"
     if runs_red(check_runs, until):
         return "red"
-    if any(r.get("status") != "completed" for r in check_runs):
+    if (found.get("total_count") or 0) > len(check_runs):
+        return "unreadable"
+    if (has_status and status.get("state") == "pending") \
+            or any(r.get("status") != "completed" for r in check_runs):
         return "pending"
-    return "green" if check_runs else "none"
+    return "green" if check_runs or has_status else "none"
 
 
 def read_pr(run, pr):
