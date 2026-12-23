@@ -297,15 +297,20 @@ expect_in_text() {
     fail=$((fail + 1)); printf '  FAIL the denial lacks %s (%s)\n' "$name" "$needle"
   fi
 }
-expect_in_text "the incident date"       "2026-11-18"
 expect_in_text "the pgid route"          'kill -- -<pgid>'
 expect_in_text "the pkill -g route"      'pkill -g <pgid>'
-expect_in_text "the broker route"        'timeout 900 broker-run --sudo --reason "<why>" -- /usr/bin/pkill -u norm <pattern>'
+expect_in_text "who to ask"              "ask the person you work for"
+expect_in_text "the broker route"        'broker-run --sudo'
 expect_in_text "the container advice"    "container"
 if [ -z "$name_text" ] || printf '%s' "$name_text" | grep -q 'GUARDRAILS_ALLOW'; then
   fail=$((fail + 1)); echo "  FAIL the name denial is empty or offers an env override"
 else
   pass=$((pass + 1)); echo "  ok   the name denial offers no env override"
+fi
+if [ -z "$name_text" ] || printf '%s' "$name_text" | grep -qwiE 'nate|norm|[0-9]{4}-[0-9]{2}-[0-9]{2}'; then
+  fail=$((fail + 1)); echo "  FAIL the name denial is empty or names one site's people, users or incidents"
+else
+  pass=$((pass + 1)); echo "  ok   the name denial names no person, user or dated incident"
 fi
 lines="$(printf '%s\n' "$name_text" | wc -l | tr -d ' ')"
 if [ -n "$name_text" ] && [ "$lines" -ge 1 ] && [ "$lines" -le 12 ]; then

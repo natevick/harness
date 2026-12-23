@@ -19,17 +19,15 @@ Instead:
 
 Override when you are certain: GUARDRAILS_ALLOW_PKILL_F=1"""
 
-NAME_DENIAL = """DENIED - killing by name or user. On 2026-11-18 `pkill -u norm sleep` killed the devcontainer's `sleep infinity`.
+NAME_DENIAL = """DENIED - killing by name or user can hit processes you did not start, including ones in containers.
 
 To stop your own processes, signal the process group you recorded:
   kill -- -<pgid>      or      pkill -g <pgid>
 
-If a kill by name or user is truly needed, it needs Nate's tap. It runs as root in /, so keep
--u norm and use absolute paths:
-  timeout 900 broker-run --sudo --reason "<why>" -- /usr/bin/pkill -u norm <pattern>
+If a kill by name or user is truly needed, ask the person you work for to run it. Where a
+credential broker is installed, a kill they approve through `broker-run --sudo` passes this check.
 
-Inside a container there is no broker route (docker is refused under --sudo): kill the recorded
-pgid inside the container instead."""
+Inside a container, kill the recorded pgid inside the container instead."""
 
 CAUTION = (
     "pgrep -f also matches this shell's own argv, so a hit may be your own command rather "
