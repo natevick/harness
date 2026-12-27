@@ -45,9 +45,14 @@ The installer stages `bin/`, `retro/`, `templates/` and `docs/`, writes `config.
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json adjudicate --date 2026-03-01 --empty-weeks 1
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json renew
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json steering-check --labels labels.jsonl
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json fix watch
 ```
 
 Runnable offline example with synthetic transcripts and a fake `gh`: `bash packages/retro/example/run.sh`.
+
+## The fix session
+
+With `fix.enabled`, a finished run opens one agent session that takes the first open row it can reproduce and turns it into one PR, ready for review. You get a link to review, not a task list to start. It never merges. See [the runbook](docs/runbook.md#the-fix-session).
 
 ## Config
 
@@ -67,6 +72,8 @@ One JSON file; unknown keys and wrong types are errors, so a typo cannot silentl
 | `job_logs.dir`, `.glob` | cron or job logs scanned for failures, `command not found` and DID-NOT-RUN |
 | `pr_feedback.*` | author, owner allowlist, trusted bots, `gh` command. Off by default |
 | `limits.*` | every threshold in the runbook, with the default shown there |
+| `run_dir_prefix` | what run directories are called before the date (default `retro-`) |
+| `fix.*` | the fix session: `enabled`, the `session_command` that opens it (`{prompt}`, `{brief}`, `{name}`, `{session_id}`), the `repos` it may open a PR in, `skip_sections` (board headings left to the operator), `max_open_prs`, `max_skips`, `overdue_minutes`, `abandoned_days`. Off by default |
 | `agent_command`, `notify_command` | the headless command (`{prompt}`, `{prompt_file}`, `{outdir}`, `{output_dir}`) and where the alert goes on stdin |
 
 ## Adding a harness

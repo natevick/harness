@@ -24,7 +24,7 @@ class Check:
         return str(path.relative_to(self.root)) if self.root in path.parents else str(path)
 
     def newest(self, name):
-        found = [p for p in self.root.glob(f"{runs.DIR_PREFIX}*/{name}") if self.fresh(p)]
+        found = [p for p in self.root.glob(f"{self.cfg.run_dir_prefix}*/{name}") if self.fresh(p)]
         return max(found, key=lambda p: p.stat().st_mtime) if found else None
 
     def last_line(self, path):

@@ -32,17 +32,26 @@ OPS = {
 }
 
 
-def dir_key(path):
-    hit = STAMP.fullmatch(path.name[len(DIR_PREFIX):])
+def dir_key(path, prefix=DIR_PREFIX):
+    name = path.name
+    hit = STAMP.fullmatch(name[len(prefix):]) if name.startswith(prefix) else None
     return (hit.group(1), int(hit.group(2) or 1)) if hit else None
 
 
-def retro_dirs(output_dir):
+def retro_dirs(output_dir, prefix=DIR_PREFIX):
     root = pathlib.Path(output_dir)
     if not root.is_dir():
         return []
-    keyed = [(dir_key(p), p) for p in root.glob(f"{DIR_PREFIX}*") if p.is_dir()]
+    keyed = [(dir_key(p, prefix), p) for p in root.glob(f"{prefix}*") if p.is_dir()]
     return [p for key, p in sorted((k, p) for k, p in keyed if k)]
+
+
+def dirs(cfg):
+    return retro_dirs(cfg.output_dir, cfg.run_dir_prefix)
+
+
+def key(cfg, path):
+    return dir_key(path, cfg.run_dir_prefix)
 
 
 def manifest_digest(outdir):
@@ -100,7 +109,7 @@ def choose_window(cfg, end, days):
     if days is not None:
         return end - days * 86400, f"explicit {days}d"
     cap = cfg.limits.max_window_days
-    ends = [e for e in (finished_end(p) for p in retro_dirs(cfg.output_dir))
+    ends = [e for e in (finished_end(p) for p in dirs(cfg))
             if e is not None and e <= end]
     if not ends:
         return end - 86400, "no earlier finished run: default 1d"
@@ -119,17 +128,17 @@ def choose_kind(cfg, end, requested):
 def choose_outdir(cfg, this_date, dry_run):
     root = pathlib.Path(cfg.output_dir)
     if dry_run:
-        return root / f"{DIR_PREFIX}{this_date}-dryrun"
-    candidate, revision = root / f"{DIR_PREFIX}{this_date}", 1
+        return root / f"{cfg.run_dir_prefix}{this_date}-dryrun"
+    candidate, revision = root / f"{cfg.run_dir_prefix}{this_date}", 1
     while (candidate / "manifest.json").exists():
         revision += 1
-        candidate = root / f"{DIR_PREFIX}{this_date}-r{revision}"
+        candidate = root / f"{cfg.run_dir_prefix}{this_date}-r{revision}"
     return candidate
 
 
 def measured_cursor(cfg, source, end):
     best = None
-    for path in retro_dirs(cfg.output_dir):
+    for path in dirs(cfg):
         manifest = read_manifest(path) or {}
         info = (manifest.get("sources") or {}).get(source) or {}
         fetched_to = info.get("fetch_end_epoch")
@@ -141,15 +150,15 @@ def measured_cursor(cfg, source, end):
 
 
 def previous_retro(cfg, this_date, outdir, same_date_counts):
-    limit = dir_key(outdir) or (this_date, 10 ** 6)
-    earlier = [p for p in retro_dirs(cfg.output_dir) if p != outdir and dir_key(p) < limit
-               and (same_date_counts or dir_key(p)[0] < this_date)]
+    limit = key(cfg, outdir) or (this_date, 10 ** 6)
+    earlier = [p for p in dirs(cfg) if p != outdir and key(cfg, p) < limit
+               and (same_date_counts or key(cfg, p)[0] < this_date)]
     real = [p for p in earlier if has_output(p)]
     weeklies = [p for p in real if dir_kind(p) == "weekly"]
     if not weeklies:
         return None, [p for p in earlier if not has_output(p)], []
     last = weeklies[-1]
-    after = [p for p in earlier if dir_key(p) > dir_key(last)]
+    after = [p for p in earlier if key(cfg, p) > key(cfg, last)]
     return (last, [p for p in after if not has_output(p)],
             [p for p in after if has_output(p) and dir_kind(p) == "daily"])
 
@@ -178,10 +187,10 @@ def status_head(status):
 
 def first_seen_dates(cfg):
     seen = {}
-    for path in retro_dirs(cfg.output_dir):
+    for path in dirs(cfg):
         if (path / "TASKS.md").exists():
             for row in parse_tasks((path / "TASKS.md").read_text(errors="replace")):
-                seen.setdefault(row["id"], dir_key(path)[0])
+                seen.setdefault(row["id"], key(cfg, path)[0])
     return seen
 
 
@@ -282,7 +291,7 @@ def read_previous(cfg, this_date, outdir, metrics, kind, indicative=()):
     if last is None:
         return {"dir": None, "note": "no earlier weekly retro directory: nothing to recurse on",
                 "skipped_without_output": skipped}
-    info = {"dir": str(last), "date": dir_key(last)[0], "skipped_without_output": skipped,
+    info = {"dir": str(last), "date": key(cfg, last)[0], "skipped_without_output": skipped,
             "runs_since": len(skipped), "daily_dirs_since": [str(p) for p in dailies],
             "daily_syntheses": [str(p / "SYNTHESIS.md") for p in dailies
                                 if (p / "SYNTHESIS.md").exists()],

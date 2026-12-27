@@ -6,7 +6,7 @@ import sys
 import time
 import traceback
 
-from . import adapters, gate, runs, selftest, sessions, sources
+from . import adapters, fixer, gate, runs, selftest, sessions, sources
 from . import config as configmod
 from .sessions import iso
 
@@ -140,7 +140,7 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
         "alert_known_reasons": alert_reasons,
         "kill_rule": kill, "records_without_timestamp": scan_result["dropped"],
         "unreadable_transcripts": scan_result["unreadable"], "marker_drift": drift,
-        "previous_retro": previous,
+        "previous_retro": previous, "fix_outcomes": fixer.outcomes(cfg),
     }
     for result in results.values():
         for name, text in result["files"].items():
