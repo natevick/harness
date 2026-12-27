@@ -74,6 +74,7 @@ DEFAULTS = {
         "max_open_prs": 3,
         "max_skips": 8,
         "overdue_minutes": 180,
+        "abandoned_days": 3,
     },
     "agent_command": [],
     "notify_command": None,

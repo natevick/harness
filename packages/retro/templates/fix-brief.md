@@ -19,6 +19,10 @@ For each row you pass over, record why, with what you ran:
 
     {{RETRO}} skip --launch {{LAUNCH}} --row T1 --reason "<what you ran and what it showed>"
 
+When you have picked, claim the row, so tomorrow's session leaves it alone:
+
+    {{RETRO}} claim --launch {{LAUNCH}} --row T1
+
 You may close more than one row when a single cause explains them. Don't bundle unrelated fixes. After {{MAX_SKIPS}} skips with nothing to fix, stop:
 
     {{RETRO}} none --launch {{LAUNCH}} --reason "<one sentence>"
@@ -43,7 +47,8 @@ Then stay in this session. The operator reviews here: make the changes they ask 
 
 ## Never
 
-- Merge, enable auto-merge, deploy, or publish anything beyond the branch and the PR.
+- Merge, unless the operator types it in this session.
+- Enable auto-merge, deploy, or publish anything beyond the branch and the PR.
 - Edit live configuration, instruction files, memory, or the retro's own output.
 - Put names, paths, quotes or session details from the evidence into a public repository. A push there can't be taken back.
 - Get past a guard or a denied command another way. Record the row as skipped and say what blocked it.

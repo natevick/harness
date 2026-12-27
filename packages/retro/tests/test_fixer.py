@@ -144,8 +144,10 @@ class LaunchTest(FixerCase):
     def test_a_session_that_did_not_open_alerts_and_can_be_retried(self):
         run_dir = self.weekly(("T1", "a", "todo"))
         with mock.patch.dict(os.environ, {"SESSION_FAIL": "1"}):
-            self.assertEqual(fixer.launch(self.cfg, run_dir), 1)
-        self.assertIn("did not open", self.read("sent"))
+            self.assertEqual(fixer.launch(self.cfg, run_dir), fixer.FAILED_AND_TOLD)
+            self.assertIn("did not open", self.read("sent"))
+            with mock.patch.dict(os.environ, {"NOTIFY_FAIL": "1"}):
+                self.assertEqual(fixer.launch(self.cfg, run_dir), 1)
         self.assertEqual(fixer.launch(self.cfg, run_dir), 0)
         self.assertTrue(self.read("opened"))
 
@@ -161,6 +163,18 @@ class LaunchTest(FixerCase):
         self.set_pulls(n1="open", n2="merged")
         fixer.launch(self.cfg, run_dir)
         self.assertTrue(self.read("opened"))
+
+    def test_a_silent_session_holds_its_slot_and_its_row_until_it_is_abandoned(self):
+        self.cfg.fix.max_open_prs = 2
+        rows = [("T1", "a", "todo"), ("T2", "b", "todo")]
+        fixer.claim(self.cfg, self.launched(*rows), "T1")
+        self.assertEqual(self.ids(self.output / "retro-2026-03-01"), ["T2"])
+        fixer.launch(self.cfg, self.weekly(*rows, name="2026-03-08"))
+        fixer.launch(self.cfg, self.weekly(*rows, name="2026-03-15"))
+        self.assertEqual(len(self.read("opened").splitlines()), 2)
+        self.assertIn("retro-fix-2026-03-01", self.read("sent"))
+        self.cfg.fix.abandoned_days = 0
+        self.assertEqual(self.ids(self.output / "retro-2026-03-15"), ["T1", "T2"])
 
     def test_an_empty_queue_opens_nothing(self):
         fixer.launch(self.cfg, self.weekly(("T1", "a", "done")))
@@ -181,6 +195,14 @@ class HandoverTest(FixerCase):
         self.assertEqual(self.read("sent").splitlines()[0], f"{PR}7")
         self.assertEqual(fixer.outcomes(self.cfg), {"T1": f"pr({PR}7)"})
         self.assertEqual(self.ids(self.output / "retro-2026-03-01"), [])
+
+    def test_handing_over_the_same_pr_twice_alerts_and_counts_once(self):
+        name = self.launched()
+        self.set_pulls(n7="open")
+        for _ in range(2):
+            fixer.done(self.cfg, name, ["T1"], f"{PR}7", "s")
+        self.assertEqual(self.read("sent").count(f"{PR}7"), 1)
+        self.assertEqual(fixer.waiting_prs(self.cfg), [f"{PR}7"])
 
     def test_a_pr_that_is_not_ready_is_refused(self):
         name = self.launched()

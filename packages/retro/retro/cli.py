@@ -48,8 +48,8 @@ def fix_parser(parser):
     sub = parser.add_subparsers(dest="fix_command", required=True)
     for name in ("launch", "queue"):
         sub.add_parser(name).add_argument("--run-dir", required=True)
-    for name, flags in (("done", ("--rows", "--pr", "--summary")), ("skip", ("--row", "--reason")),
-                        ("none", ("--reason",))):
+    for name, flags in (("done", ("--rows", "--pr", "--summary")), ("claim", ("--row",)),
+                        ("skip", ("--row", "--reason")),                        ("none", ("--reason",))):
         child = sub.add_parser(name)
         for flag in ("--launch", *flags):
             child.add_argument(flag, required=True)
@@ -66,7 +66,9 @@ def fix(args, cfg):
     actions = {
         "launch": lambda: fixer.launch(cfg, args.run_dir),
         "queue": lambda: show(fixer.queue(cfg, pathlib.Path(args.run_dir).resolve())),
-        "done": lambda: fixer.done(cfg, args.launch, args.rows.split(","), args.pr, args.summary),
+        "claim": lambda: fixer.claim(cfg, args.launch, args.row),
+        "done": lambda: fixer.done(cfg, args.launch, args.rows.replace(",", " ").split(), args.pr,
+                                   args.summary),
         "skip": lambda: fixer.skip(cfg, args.launch, args.row, args.reason),
         "none": lambda: fixer.none(cfg, args.launch, args.reason),
         "watch": lambda: fixer.watch(cfg),

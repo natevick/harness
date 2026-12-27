@@ -195,15 +195,16 @@ Off until `fix.enabled` is true. The retro still only reports. After a finished 
 - **Code picks the queue.** `todo` rows only, minus `fix.skip_sections` and minus every row a fix session already handled. New rows first, then rows whose status changed in this run, then the oldest. `retro fix queue --run-dir <dir>` prints it.
 - **The session picks the row:** the first one it can reproduce, close with one PR in `fix.repos`, and finish without the operator. It records each row it passes over with what it ran.
 - **`retro fix done` reads the PR from GitHub** before it tells the operator. A draft, closed or unreadable PR, or one outside `fix.repos`, is refused.
-- **At most `max_open_prs` wait for review.** At the cap no session opens, and the alert lists the waiting PRs. A PR whose state can't be read counts as waiting.
+- **At most `max_open_prs` are open at once**, counting PRs waiting for review and sessions that have not reported. At the cap no session opens, and the alert lists them. A PR whose state can't be read counts as waiting.
 - **Silence is caught.** A session command that fails is alerted at once. `retro fix watch` alerts once when a session has reported nothing after `overdue_minutes`. Schedule it:
 
 ```
 */30 * * * *  <retro-home>/bin/retro --config <retro-home>/config.json fix watch
 ```
 
-- **A session that dies leaves its row open**, so the next run tries it again. A fix PR closed unmerged goes to the operator, and the row is not tried again.
+- **A session claims the row it works**, so the next day's session takes another. A session that has reported nothing for `abandoned_days` stops counting, and its row is open again. A fix PR closed unmerged goes to the operator, and the row is not tried again.
 - **The brief is not a sandbox.** What the session may run is decided by your harness's permission mode and guards.
+- **`fix launch` exit codes:** 0 opened, held or nothing to do; 3 failed and the operator was told; anything else failed and nobody was told, so a caller must alert.
 - `<state_dir>/fix-ledger.jsonl` holds every event. Set `launcher_prompt_regex` as in the example config, or the opening prompt counts as an operator turn in the steering measure.
 
 ## Dry run

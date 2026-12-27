@@ -73,7 +73,7 @@ One JSON file; unknown keys and wrong types are errors, so a typo cannot silentl
 | `pr_feedback.*` | author, owner allowlist, trusted bots, `gh` command. Off by default |
 | `limits.*` | every threshold in the runbook, with the default shown there |
 | `run_dir_prefix` | what run directories are called before the date (default `retro-`) |
-| `fix.*` | the fix session: `enabled`, the `session_command` that opens it (`{prompt}`, `{brief}`, `{name}`, `{session_id}`), the `repos` it may open a PR in, `skip_sections` (board headings left to the operator), `max_open_prs`, `max_skips`, `overdue_minutes`. Off by default |
+| `fix.*` | the fix session: `enabled`, the `session_command` that opens it (`{prompt}`, `{brief}`, `{name}`, `{session_id}`), the `repos` it may open a PR in, `skip_sections` (board headings left to the operator), `max_open_prs`, `max_skips`, `overdue_minutes`, `abandoned_days`. Off by default |
 | `agent_command`, `notify_command` | the headless command (`{prompt}`, `{prompt_file}`, `{outdir}`, `{output_dir}`) and where the alert goes on stdin |
 
 ## Adding a harness

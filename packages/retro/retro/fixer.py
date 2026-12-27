@@ -15,6 +15,7 @@ LEDGER = "fix-ledger.jsonl"
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 SURVIVED = re.compile(r"survived \d+")
 FINISHED = ("pr", "none")
+FAILED_AND_TOLD = 3
 
 
 class FixError(Exception):
@@ -77,14 +78,23 @@ def board(cfg, run_dir):
     return list(rows.values())
 
 
-def handled(events):
+def working(cfg, events, now=None):
+    now = time.time() if now is None else now
+    finished = {e["launch"] for e in of(events, *FINISHED)}
+    return [e["launch"] for e in of(events, "launch") if e["launch"] not in finished
+            and now - e["at"] < cfg.fix.abandoned_days * 86400]
+
+
+def handled(cfg, events):
     done = {row for e in of(events, "pr") for row in e["rows"]}
-    return done | {e["row"] for e in of(events, "skip")}
+    live = working(cfg, events)
+    return done | {e["row"] for e in of(events, "skip")} \
+        | {e["row"] for e in of(events, "claim") if e["launch"] in live}
 
 
 def queue(cfg, run_dir):
     skip = [re.compile(pattern, re.I) for pattern in cfg.fix.skip_sections]
-    taken, seen = handled(ledger(cfg)), runs.first_seen_dates(cfg)
+    taken, seen = handled(cfg, ledger(cfg)), runs.first_seen_dates(cfg)
     rows = [dict(r, first_seen=seen.get(r["id"])) for r in board(cfg, run_dir)
             if runs.status_head(r["status"]) == "todo" and r["id"] not in taken
             and not any(p.search(r["section"]) for p in skip)]
@@ -113,7 +123,7 @@ def waiting_prs(cfg):
     events = ledger(cfg)
     settled = {e["pr"] for e in of(events, "settled")}
     out = []
-    for url in [e["pr"] for e in of(events, "pr") if e["pr"] not in settled]:
+    for url in dict.fromkeys(e["pr"] for e in of(events, "pr") if e["pr"] not in settled):
         try:
             state = pr_state(cfg, url)
         except FixError as exc:
@@ -169,9 +179,10 @@ def launch(cfg, run_dir):
     try:
         return start(cfg, pathlib.Path(run_dir).resolve())
     except Exception as exc:
-        command.deliver(cfg, "The fix session did not open, so there is no fix PR today: "
-                             f"{type(exc).__name__}: {exc}")
-        return 1
+        text = ("The fix session did not open, so there is no fix PR today: "
+                f"{type(exc).__name__}: {exc}")
+        print(f"fix: {text}", file=sys.stderr)
+        return FAILED_AND_TOLD if command.deliver(cfg, text) else 1
 
 
 def start(cfg, run_dir):
@@ -180,11 +191,12 @@ def start(cfg, run_dir):
     if any(e["run_dir"] == str(run_dir) for e in of(ledger(cfg), "launch")):
         print(f"fix: a session was already opened for {run_dir.name}")
         return 0
-    waiting = waiting_prs(cfg)
-    if len(waiting) >= cfg.fix.max_open_prs:
-        record(cfg, "held", run_dir=str(run_dir), prs=waiting)
-        text = "\n".join([*waiting, "", f"No new fix session today: {len(waiting)} fix PRs are "
-                          "waiting. Needed from you: merge or close one."])
+    waiting, open_sessions = waiting_prs(cfg), working(cfg, ledger(cfg))
+    if len(waiting) + len(open_sessions) >= cfg.fix.max_open_prs:
+        record(cfg, "held", run_dir=str(run_dir), prs=waiting, sessions=open_sessions)
+        text = "\n".join([*waiting, *open_sessions, "", "No new fix session today: the PRs and "
+                          "sessions above are still open. Needed from you: merge or close a PR, or "
+                          "look at a session that has stopped."])
         return 0 if command.deliver(cfg, text) else 1
     rows = queue(cfg, run_dir)
     if not rows:
@@ -213,6 +225,9 @@ def require_queued(cfg, name, rows):
 
 def done(cfg, name, rows, url, summary):
     require_queued(cfg, name, rows)
+    if any(e["pr"] == url for e in of(ledger(cfg), "pr")):
+        print(f"fix: {url} was already handed over")
+        return 0
     state = pr_state(cfg, url)
     if state != "open":
         raise FixError(f"{url} is {state}, not open and ready for review")
@@ -221,6 +236,12 @@ def done(cfg, name, rows, url, summary):
     if not command.deliver(cfg, text):
         raise FixError("the alert was not delivered; run this again")
     record(cfg, "pr", launch=name, rows=rows, pr=url, summary=summary)
+    return 0
+
+
+def claim(cfg, name, row):
+    require_queued(cfg, name, [row])
+    record(cfg, "claim", launch=name, row=row)
     return 0
 
 
