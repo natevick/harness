@@ -5,7 +5,7 @@ import pathlib
 import sys
 import time
 
-from . import adapters, check, collect, driver, fixer, gate, runs, selftest, steering
+from . import adapters, check, collect, driver, fixer, gate, prstates, runs, selftest, steering
 from . import config as configmod
 
 DEFAULT_CONFIG = "~/.harness/retro/config.json"
@@ -40,6 +40,7 @@ def build_parser():
     scorer.add_argument("--labels", default=None)
     renew = sub.add_parser("renew")
     renew.add_argument("--date", default=None)
+    sub.add_parser("pr-state").add_argument("prs", nargs="+")
     fix_parser(sub.add_parser("fix"))
     return parser
 
@@ -92,6 +93,8 @@ def dispatch(args, cfg):
         return collect.run(cfg, args)[0]
     if args.command == "run":
         return driver.drive(cfg, args)
+    if args.command == "pr-state":
+        return prstates.show({"cfg": cfg, "shared": {}}, args.prs)
     if args.command == "fix":
         return fix(args, cfg)
     if args.command == "check":

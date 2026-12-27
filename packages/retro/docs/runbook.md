@@ -36,6 +36,7 @@ Steps marked **weekly** run only when `manifest.json.kind` is `weekly`; steps ma
    - `previous_retro.dir` is the last **weekly** run. `previous_retro.daily_syntheses` lists the dailies since it. Runs that left no output are in `skipped_without_output`; say so when the count is non-zero.
    - `previous_retro.tasks` is the current board: the last weekly `TASKS.md` with every daily's new and changed rows laid over it. `stale` lists each row still `todo` / `operator` / `running` with `age_days`. `summary_line` is the exact one-line count to copy on a daily run. `max_id` is the highest row id; new rows start above it. **Stale rows are a finding**, not background. A row sitting on `operator` for two consecutive weekly runs is the interesting case: say so.
    - **Weekly:** `previous_retro.expectations.results` has one row per adjustment last week pre-registered, scored against `manifest.metrics`, which on a weekly run is a **code recount over the trailing 7 days** (`week_recount`), not the new window (`metrics_window`). Report every FAIL and every UNMEASURED. A `hand` metric is yours to judge from the cluster reports and the daily syntheses: state PASS or FAIL with a transcript pointer, or UNMEASURED and why. `previous_retro.expectations.malformed` and any `metric ... is not in the collector's registry` are a defect; name them. Anything that FAILED or came back UNMEASURED two weeks running is a **removal candidate**: say "delete this scaffold" and mean it.
+   - `pr_states` says where every PR named by an open row stands now: `open`, `merged` or `closed` with the time, or `UNMEASURED` with the reason. Each stale row quotes its own in `prs`. A row whose advice depends on a PR that has since merged or closed is a changed row: rewrite the advice.
    - `fix_outcomes` maps a row id to its status after a fix session. Copy that status into `TASKS.md`. A row the session skipped because the problem is gone is `done`; one it skipped for a decision is `operator`.
    - **Daily:** nothing is scored and nothing is pre-registered.
 
@@ -69,6 +70,8 @@ Steps marked **weekly** run only when `manifest.json.kind` is `weekly`; steps ma
    - **Daily: no obvious issue, no new row.** A daily run files a new row only for an obvious issue: something that broke, misled the operator, cost real time or money, or will recur tomorrow, with the evidence in hand. Nits, polish, wording, memory candidates and maybe-patterns are not rows on a daily run. Put them in `SYNTHESIS.md` in one line each, or drop them, and let the weekly run weigh them. Zero new rows, `Alert: no` and `NO_ALERT` is the normal day, not a failed one.
    - **Daily:** list only the new rows and the rows whose status changed (say what changed and the evidence), then `previous_retro.tasks.summary_line`, copied verbatim. Do not re-carry the stale board; the check fails the run if the line is missing.
    - **Weekly:** carry the full board: every stale row of `previous_retro.tasks` **with its original id and a note of how many weekly runs it has survived**, plus the new rows.
+
+   - **A row or an alert that says where a PR stands quotes `pr_states`,** never a session's last check. Write a PR as `owner/repo#N` or its URL; a bare `#N` can't be looked up. For a PR no open row named yet, run `retro pr-state owner/repo#N` first. UNMEASURED means unknown, not open.
 
 6. **Weekly: pre-register next week.** Append a `## Pre-registered expectations for next retro` section to `SYNTHESIS.md`: one line per adjustment shipped this week, in exactly this shape:
 
@@ -113,7 +116,7 @@ A threshold chosen after seeing the data is not a threshold. Every value below i
 - **Marker fire counts are floors.** A guard only fires when the behaviour it gates is attempted. Zero fires can mean "the behaviour stopped" or "the matcher is blind". Distinguish them by checking whether the gated behaviour appears in the transcripts at all; if it does and the guard was silent, that is the FAIL. `marker_source_dir` makes the collector check that each marker string is still emitted by the guard's source; a marker that is not is `marker_drift`, and an unverifiable one alerts.
 - **This job's own session contains every marker string** because it discusses guards by name. The collector drops sessions whose prompt holds `own_run_marker`, and ignores markers inside assistant text.
 - **The first run after an adjustment ships measures a window that mostly predates it.** Read the dates before the verdicts: a FAIL on the first scoring run means "not yet demonstrated", not "regressed".
-- **A `pr(...)` row is not a done row.** It is also not stale. Merged-ness is not measured here; do not claim it.
+- **A `pr(...)` row is not a done row.** It is also not stale. Whether its PR merged is in `pr_states`; do not claim it from anywhere else.
 - **Silence on the PRs is not approval.** A week with no `human` item can mean nobody looked. Say what it measured (counts by tag), not what it means.
 - **UNMEASURED is not zero.** A fetch that timed out says nothing about the PRs. A source that is not configured is `-1`, never `0`.
 - **`operator_messages` is a ceiling, not a count of the operator.** It counts human turns. A session whose first prompt matches `unattended_prompt_regex` is detected and has that turn subtracted, but a headless one-shot launched by some other script is indistinguishable from typing.
@@ -123,12 +126,12 @@ A threshold chosen after seeing the data is not a threshold. Every value below i
 Steers per task: how often the operator had to correct the agent, per task. A task is an interactive session with at least one genuine operator turn. The count is made in code from the transcript and the model never touches it.
 
 - **A genuine turn** is a user record with `origin.kind` `human` and a `promptSource` of `typed`, `queued`, `suggestion_accepted` or `sdk`, a queued mid-turn operator message, or a record with no origin field (counted in `turns_without_origin`). `isMeta` records, summaries, tag-wrapped records and prompts matching `launcher_prompt_regex` are not turns. When every candidate turn in the window lacks an origin field the source is UNMEASURED, never zero, because injected text cannot be told from typing.
-- **Four classes:** `steer` (a correction, a redirect, a "why did you", or a re-ask that overlaps an earlier turn by token overlap), `ack` (a short approval), `unblock` (an approval right after a tool was blocked, which is neither a steer nor an ack) and `ask`. The rate is `steers_per_task_pct`, an integer percent so a pre-registered expectation can carry it.
-- **It ships labelled INDICATIVE.** The classifier is cue-based and undercounts implicit pushback. It becomes a headline only when it clears a gate that was fixed before any turn was labelled, scored against hand labels. Until then every report says `(indicative)` and an expectation on `steering_steers`, `steers_per_task_pct` or `steers_per_task_7d_pct` scores UNMEASURED, never PASS or FAIL.
+- **Four classes,** decided from the turn and the last 220 characters the agent said before it. `ask`: the first prompt, before the agent has said anything. `ack`: an approval, or a turn that adds no new word. `unblock`: a short answer to a question the agent ended on. `steer`: everything else, because the operator had to drive: a correction, a redirect, a question, an error pasted back, a new instruction, or a re-ask. A scripted headless prompt with no origin is counted in `scripted_turns` and is not a turn. The rate is `steers_per_task_pct`, an integer percent so a pre-registered expectation can carry it.
+- **It ships labelled INDICATIVE.** The classifier is rules, not judgement. It becomes a headline only when it clears a gate that was fixed before any turn was labelled, scored against hand labels. Until then every report says `(indicative)` and an expectation on `steering_steers`, `steers_per_task_pct` or `steers_per_task_7d_pct` scores UNMEASURED, never PASS or FAIL.
 - **How to validate it for your transcripts:**
   1. Write the gate down first: `steering.min_precision`, `steering.min_recall` and `steering.min_true_steers` (defaults 0.70, 0.60, 8), and commit it before labelling.
   2. Draw a seeded uniform sample of genuine turns. Do not filter by steer cues: that makes recall unmeasurable.
-  3. Label each by hand into one JSONL row, `{"text": ..., "label": "steer|ask|ack|unblock", "earlier": [...], "blocked": false}`, and point `steering.labels` at the file.
+  3. Label each by hand into one JSONL row, `{"text": ..., "label": "steer|ask|ack|unblock", "preceding": "what the agent said before it", "earlier": [...]}`, and point `steering.labels` at the file.
   4. `retro steering-check` prints precision and recall and exits 0 only above the gate. The collector recomputes the score from the file every run, so a stale claim cannot survive.
   5. If it fails, revise the cues once, then score on a fresh sample that excludes the turns you fitted to. Fitting to the sample you score on proves nothing.
 - Turn text never reaches the manifest. Only a class and a time are kept per turn.
@@ -158,6 +161,9 @@ Why it exists: sessions show what the agent did; reviewers show what it got wron
 
 - **Who:** PRs authored by `pr_feedback.author` and updated inside the window, on the owners in `pr_feedback.owners` only. A PR on any other owner is dropped and counted in `prs_dropped_owner_not_allowlisted`, so a new org never flows in by default.
 - **What:** per PR, the reviews (state and body), the inline review comments and the issue comments, each filtered by its own submitted or created time against the window.
+- **PR states of open rows** are read the same way, one call per PR that names its owner and one per allowlisted owner for one that doesn't. A 404 there is an answer, not a failure. State, time and number only; titles are never stored.
+- **More than one credential:** `pr_feedback.owner_commands` maps an owner to the command that can read it. The search runs once per distinct command and the results are merged.
+- **Your own review bots** go in `pr_feedback.self_bots` (`repo`, `login_regex`): counted as `self`, never as reviewer feedback, and their text is withheld.
 - **How:** plain `gh api -X GET <path>` with the query inside the path and no other option, with `GH_PROMPT_DISABLED=1` and stdin closed. A call that waits for input hangs an unattended run; the call shape is pinned by a test.
 - **Why not prune by comment count:** a search result's `comments` field counts issue comments only. A PR whose only feedback is a review would be dropped.
 - **Fail closed:** a failed, timed-out, truncated or `incomplete_results` fetch makes the source `UNMEASURED` with the reasons, and the three `pr_feedback_*` metrics `-1`. Counts from an UNMEASURED fetch are a floor.
@@ -188,6 +194,10 @@ Why it exists: sessions show what the agent did; reviewers show what it got wron
 - **Weekly alert, at most 150 prose words:** headline (one sentence), findings count, stale-row count with ids, PASS/FAIL/UNMEASURED counts for last week's expectations, `kill_rule`, and the absolute directory path. **Daily alert, only when `Alert: yes`**, at most 150 prose words: what was found and the directory path. Otherwise the final message is exactly `NO_ALERT`.
 - `SYNTHESIS.md` states, in its counts paragraph, how much of the window was actually read: `sessions_clustered` of `sessions_eligible`, and `interactive_unread`.
 
+## Exit codes
+
+`retro run` and `retro fix launch` exit 0 when they finished, and 3 when they failed and the operator was told. Anything else failed and nobody was told, so whatever schedules them must alert.
+
 ## The fix session
 
 Off until `fix.enabled` is true. The retro still only reports. After a finished run, alert or no alert, the driver opens one separate session (`fix.session_command`) with `templates/fix-brief.md`. Its job is one PR, ready for review.
@@ -204,7 +214,6 @@ Off until `fix.enabled` is true. The retro still only reports. After a finished 
 
 - **A session claims the row it works**, so the next day's session takes another. A session that has reported nothing for `abandoned_days` stops counting, and its row is open again. A fix PR closed unmerged goes to the operator, and the row is not tried again.
 - **The brief is not a sandbox.** What the session may run is decided by your harness's permission mode and guards.
-- **`fix launch` exit codes:** 0 opened, held or nothing to do; 3 failed and the operator was told; anything else failed and nobody was told, so a caller must alert.
 - `<state_dir>/fix-ledger.jsonl` holds every event. Set `launcher_prompt_regex` as in the example config, or the opening prompt counts as an operator turn in the steering measure.
 
 ## Dry run

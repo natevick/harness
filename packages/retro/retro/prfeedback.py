@@ -17,6 +17,8 @@ TAGS = ("human", "bot", "self")
 KINDS = ("review", "inline", "issue")
 TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 METRICS = tuple(f"pr_feedback_{tag}" for tag in TAGS)
+MISSING = re.compile(r"\bHTTP 404\b")
+PULL_PATH = re.compile(r"repos/[^/?]+/[^/?]+/pulls/\d+")
 REFUSED = re.compile(r"resource not accessible", re.I)
 HALT = re.compile(
     r"rate limit|secondary rate|bad credentials|http 40[13]|authenticat|gh auth login"
@@ -35,18 +37,34 @@ class GhRefused(GhError):
     pass
 
 
-def gh_argv(cfg, path):
-    return [cfg.pr_feedback.gh_command, "api", "-X", "GET", path]
+class GhMissing(GhError):
+    pass
+
+
+def command_for(cfg, owner):
+    commands = {k.lower(): v for k, v in cfg.pr_feedback.owner_commands.items()}
+    return commands.get((owner or "").lower(), [cfg.pr_feedback.gh_command])
+
+
+def gh_argv(cfg, path, owner=None):
+    named = path.split("/")[1] if path.startswith("repos/") else None
+    return [*command_for(cfg, owner or named), "api", "-X", "GET", path]
+
+
+def search_owners(cfg):
+    if not cfg.pr_feedback.owner_commands:
+        return [None]
+    return list({tuple(command_for(cfg, o)): o for o in reversed(cfg.pr_feedback.owners)}.values())
 
 
 def gh_runner(cfg):
     env = {**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
     timeout = cfg.limits.pr_call_timeout
 
-    def run(path):
+    def run(path, owner=None):
         label = path.split("?", 1)[0]
         try:
-            out = subprocess.run(gh_argv(cfg, path), capture_output=True, text=True,
+            out = subprocess.run(gh_argv(cfg, path, owner), capture_output=True, text=True,
                                  timeout=timeout, stdin=subprocess.DEVNULL, env=env)
         except subprocess.TimeoutExpired:
             raise GhHalt(f"timeout after {timeout}s on {label}")
@@ -54,6 +72,8 @@ def gh_runner(cfg):
             raise GhHalt(f"cannot run {cfg.pr_feedback.gh_command!r}: {type(exc).__name__}")
         if out.returncode != 0:
             detail = " ".join(out.stderr.split())[:120]
+            if MISSING.search(out.stderr) and PULL_PATH.fullmatch(path):
+                raise GhMissing(f"no pull request at {path}")
             if REFUSED.search(out.stderr):
                 raise GhRefused(f"refused on {label} ({detail})")
             if HALT.search(out.stderr) or HALT.search(out.stdout):
@@ -94,20 +114,20 @@ class RunGuard:
                 raise GhError(f"{SKIPPED}{self.tripped}")
             self.calls += 1
 
-    def attempt(self, path):
+    def attempt(self, path, named):
         try:
-            return self.runner(path), None
+            return self.runner(path, **named), None
         except GhHalt as exc:
             self.trip(str(exc))
             raise
-        except GhRefused:
+        except (GhRefused, GhMissing):
             raise
         except GhError as exc:
             return None, exc
 
-    def __call__(self, path):
+    def __call__(self, path, **named):
         self.admit()
-        value, error = self.attempt(path)
+        value, error = self.attempt(path, named)
         if error is None:
             return value
         with self.lock:
@@ -120,7 +140,7 @@ class RunGuard:
                 self.calls += 1
         if not retry:
             raise error
-        value, error = self.attempt(path)
+        value, error = self.attempt(path, named)
         if error is not None:
             with self.lock:
                 self.failures += 1
@@ -151,7 +171,14 @@ def tag_of(login, user_type, author):
     return "bot" if low.endswith("[bot]") or user_type == "Bot" else "human"
 
 
+def own_bot(cfg, repo, login):
+    return any(repo.lower() == bot["repo"].lower() and re.fullmatch(bot["login_regex"], login)
+               for bot in cfg.pr_feedback.self_bots)
+
+
 def body_trusted(item, trusted_bots):
+    if item.get("own_bot"):
+        return False
     if item["tag"] == "self":
         return True
     if item["tag"] == "bot":
@@ -176,11 +203,21 @@ def pages(run, path, params, max_pages):
     raise GhError(f"{path} has more than {max_pages * 100} rows")
 
 
-def search(run, author, start, max_pages):
+def search(run, cfg, start):
+    found = {}
+    for owner in search_owners(cfg):
+        named = {"owner": owner} if owner else {}
+        for row in search_one(run, cfg, start, named):
+            found.setdefault((repo_of(row), row.get("number")), row)
+    return list(found.values())
+
+
+def search_one(run, cfg, start, named):
+    author, max_pages = cfg.pr_feedback.author, cfg.limits.pr_max_pages
     query = urllib.parse.quote(f"is:pr author:{author} updated:>={iso_z(start)}", safe="")
     found = []
     for page in range(1, max_pages + 1):
-        data = run(f"search/issues?q={query}&per_page=100&page={page}")
+        data = run(f"search/issues?q={query}&per_page=100&page={page}", **named)
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise GhError("search/issues returned an unexpected shape")
         if data.get("incomplete_results"):
@@ -193,12 +230,14 @@ def search(run, author, start, max_pages):
     raise GhError(f"search/issues has more than {max_pages * 100} results")
 
 
-def make_item(kind, row, repo, number, when_key, author):
+def make_item(kind, row, repo, number, when_key, cfg):
     user = row.get("user") or {}
     login = user.get("login") or "ghost"
+    ours = own_bot(cfg, repo, login)
     return {
         "repo": repo, "number": number, "kind": kind, "author": login,
-        "tag": tag_of(login, user.get("type") or "", author),
+        "tag": "self" if ours else tag_of(login, user.get("type") or "", cfg.pr_feedback.author),
+        "own_bot": ours,
         "association": str(row.get("author_association") or "NONE"),
         "time": row.get(when_key), "state": row.get("state") or "",
         "url": row.get("html_url") or "", "body": row.get("body") or "",
@@ -217,15 +256,14 @@ def fetch_kind(run, cfg, pr, kind, since):
         rows = pages(run, path, params, cfg.limits.pr_max_pages)
     except GhError as exc:
         return [], f"{pr['repo']}#{pr['number']} {kind}: {exc}"
-    return [make_item(kind, r, pr["repo"], pr["number"], when_key, cfg.pr_feedback.author)
+    return [make_item(kind, r, pr["repo"], pr["number"], when_key, cfg)
             for r in rows], None
 
 
 def find_prs(run, cfg, start):
     owners = [o.lower() for o in cfg.pr_feedback.owners]
     prs, dropped = {}, {}
-    for row in search(run, cfg.pr_feedback.author, start - cfg.limits.pr_search_slack,
-                      cfg.limits.pr_max_pages):
+    for row in search(run, cfg, start - cfg.limits.pr_search_slack):
         repo = repo_of(row)
         key = f"{repo}#{row.get('number')}"
         if repo.split("/")[0].lower() not in owners:

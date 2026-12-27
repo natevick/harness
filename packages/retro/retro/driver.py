@@ -8,15 +8,17 @@ import time
 
 from . import check as checkmod
 from . import collect, fixer, runs
-from .command import deliver, fill, render
+from .command import FAILED_AND_TOLD, deliver, fill, render, site_notes
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent
 PROMPT_TEMPLATE = PACKAGE / "templates" / "run-prompt.md"
 RUNBOOK = PACKAGE / "docs" / "runbook.md"
 
 
-def render_prompt(outdir):
-    return render(PROMPT_TEMPLATE, {"{{OUTDIR}}": str(outdir), "{{RUNBOOK}}": str(RUNBOOK)})
+def render_prompt(cfg, outdir):
+    return render(PROMPT_TEMPLATE, {"{{OUTDIR}}": str(outdir), "{{RUNBOOK}}": str(RUNBOOK),
+                                    "{{OWN_RUN_MARKER}}": cfg.own_run_marker,
+                                    "{{SITE_NOTES}}": site_notes(cfg)})
 
 
 def agent_argv(cfg, prompt, prompt_file, outdir):
@@ -28,7 +30,7 @@ def agent_argv(cfg, prompt, prompt_file, outdir):
 def run_agent(cfg, outdir):
     if not cfg.agent_command:
         return None, "agent_command is empty in the config: set the headless command for your harness"
-    prompt = render_prompt(outdir)
+    prompt = render_prompt(cfg, outdir)
     prompt_file = outdir / "RUN-PROMPT.md"
     prompt_file.write_text(prompt)
     try:
@@ -57,29 +59,28 @@ def open_fix_session(cfg, args, run_dir):
         fixer.launch(cfg, run_dir)
 
 
+def did_not_run(cfg, why):
+    return FAILED_AND_TOLD if deliver(cfg, f"DID-NOT-RUN: {why}") else 1
+
+
 def drive(cfg, args):
     started = time.time()
     try:
         code, outdir = collect.run(cfg, args)
     except Exception as exc:
-        deliver(cfg, f"DID-NOT-RUN: the collector crashed ({type(exc).__name__}: {exc})")
-        return 1
+        return did_not_run(cfg, f"the collector crashed ({type(exc).__name__}: {exc})")
     digest = runs.manifest_digest(outdir) if outdir and (outdir / "manifest.json").exists() \
         else None
     if code == 3:
-        deliver(cfg, f"DID-NOT-RUN: {gate_reasons(outdir)}")
-        return 3
+        return did_not_run(cfg, gate_reasons(outdir))
     if code != 0:
-        deliver(cfg, f"DID-NOT-RUN: the collector exited {code}")
-        return 1
+        return did_not_run(cfg, f"the collector exited {code}")
     briefing, error = run_agent(cfg, outdir)
     if error:
-        deliver(cfg, f"DID-NOT-RUN: {error}")
-        return 1
+        return did_not_run(cfg, error)
     verdict = checkmod.check(cfg, briefing, started, time.time() + 1, digest)
     if not verdict["ok"]:
-        deliver(cfg, f"DID-NOT-RUN: {verdict['message']}")
-        return 1
+        return did_not_run(cfg, verdict["message"])
     if briefing == "NO_ALERT":
         mark_outcome(verdict["run_dir"], "NO_ALERT")
         open_fix_session(cfg, args, verdict["run_dir"])

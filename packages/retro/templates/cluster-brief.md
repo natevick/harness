@@ -1,6 +1,6 @@
 # Session retrospective brief (shared by all cluster readers)
 
-You are reading agent session transcripts (one JSON object per line) for a daily or weekly retrospective. The caller says which; the window below is the only scope that matters. The human is "the operator". Timestamps are UTC.
+You are reading agent session transcripts (one JSON object per line) for a daily or weekly retrospective. The caller says which; the window below is the only scope that matters. The human is "the operator". Timestamps are UTC. {{SITE_NOTES}}
 
 **ONLY consider records with `timestamp >= {{WINDOW_START}}` and `< {{WINDOW_END}}`.** Some sessions started earlier. Skip the earlier portion entirely and say so if it changes the story.
 

@@ -101,13 +101,16 @@ def trust_cases(failures):
 
 
 def steering_cases(failures):
-    cases = [("no, that is not what I asked for", False, "steer"),
-             ("add a timeout to the fetch", False, "ask"),
-             ("approved, ship it", False, "ack"),
-             ("approved", True, "unblock"),
-             ("no, do not", True, "steer")]
-    failures.extend(f"steering class of {text!r} was not {want}" for text, blocked, want in cases
-                    if steering.classify_turn(text, (), blocked) != want)
+    said = "The fetch is fixed and the tests pass."
+    asked = "The fetch is fixed. Should I deploy it to staging?"
+    cases = [("no, that is not what I asked for", said, "steer"),
+             ("add a timeout to the fetch", "", "ask"),
+             ("approved, ship it", said, "ack"),
+             ("staging", asked, "unblock"),
+             ("no", asked, "unblock"),
+             ("no", said, "steer")]
+    failures.extend(f"steering class of {text!r} was not {want}" for text, before, want in cases
+                    if steering.classify_turn(text, (), before) != want)
 
 
 def run():

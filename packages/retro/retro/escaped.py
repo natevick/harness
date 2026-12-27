@@ -22,8 +22,7 @@ LOCKFILE = re.compile(r"(?:^|/)(?:[\w.-]*\.lock|package-lock\.json|CHANGELOG[\w.
 def cohort_prs(run, cfg, since):
     prs, dropped = {}, set()
     owners = [o.lower() for o in cfg.pr_feedback.owners]
-    for row in search(run, cfg.pr_feedback.author, since - cfg.limits.pr_search_slack,
-                      cfg.limits.pr_max_pages):
+    for row in search(run, cfg, since - cfg.limits.pr_search_slack):
         repo = repo_of(row)
         key = f"{repo}#{row.get('number')}"
         if repo.split("/")[0].lower() not in owners:

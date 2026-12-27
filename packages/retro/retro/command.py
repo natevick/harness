@@ -1,6 +1,8 @@
 import subprocess
 import sys
 
+FAILED_AND_TOLD = 3
+
 
 def fill(parts, values):
     out = []
@@ -16,6 +18,12 @@ def render(path, values):
     for key, value in values.items():
         text = text.replace(key, value)
     return text
+
+
+def site_notes(cfg):
+    if not cfg.site_notes:
+        return ""
+    return f"Then read `{cfg.site_notes}`: this site's own rules. Where the two differ, it wins."
 
 
 def deliver(cfg, text):

@@ -154,7 +154,7 @@ class ClaudeCode:
             return {"when": None, "role": "other", "raw": line, "text": "", "model": None,
                     "message_id": None,
                     "uuid": None, "parent": None, "commands": [], "tool_uses": [],
-                    "tool_results": [], "origin_known": False, "queued": False,
+                    "tool_results": [], "origin_known": False, "queued": False, "scripted": False,
                     "source_uuid": None}
         message = rec.get("message") if isinstance(rec.get("message"), dict) else {}
         role = {"assistant": "assistant", "system": "system"}.get(rec.get("type"), "other")
@@ -164,6 +164,8 @@ class ClaudeCode:
             role, text = queued
         elif is_user_turn(rec):
             role, text = classify_user(rec)
+        elif role == "assistant":
+            text = " ".join(user_parts(message.get("content")))
         tool_uses, tool_results = [], []
         for block in blocks(rec):
             if block.get("type") == "tool_use":
@@ -180,6 +182,8 @@ class ClaudeCode:
                 "commands": COMMAND.findall(line) if role in ("human", "synthetic") else [],
                 "tool_uses": tool_uses, "tool_results": tool_results,
                 "origin_known": bool(queued) or has_origin(rec), "queued": bool(queued),
+                "scripted": rec.get("entrypoint") == "sdk-cli" and not queued
+                and not has_origin(rec),
                 "source_uuid": (rec.get("attachment") or {}).get("source_uuid") if queued
                 else None}
 
