@@ -19,7 +19,7 @@ The recursive part is the point: last week's retro pre-registered what its adjus
 ## Boundaries
 
 1. **The retro never writes to an instruction surface.** Not the agent's instruction files, skills, hooks, settings, runbooks or memory. It writes exactly two places: its own run directory under `output_dir`, and the history file under `state_dir`. Every proposed change goes in `TASKS.md` for the operator to dispatch. The shipped allowlist grants `Edit(//<output_dir>/**)`, no `Write(...)` rule and no interpreter. The two slashes matter: with one, the path is read against the working directory and the write is denied. An approved `python3` could write anywhere and reach the network. In an observed headless Claude Code run, the harness reported that a path-scoped `Write(...)` rule "is not matched by file permission checks" and that only `Edit(path)` rules are, so a scoped `Write` grant is not a boundary, only a false comfort. A shell heredoc also bypasses any write hook, so this boundary is a rule the job must keep, not a wall it cannot cross.
-2. **Do not fix what you find.** Report it. A retro that also repairs stops being a retro, and its own repairs become next week's unmeasured adjustments.
+2. **Do not fix what you find.** Report it; the fix session, below, is a separate session with its own brief. A retro that also repairs stops being a retro, and its own repairs become next week's unmeasured adjustments.
 3. **Never post anything externally.** No PR comments, chat messages or email. Files and the alert only.
 4. **Cluster readers are subagents on a strong model; the synthesis is the main session.** Reading is parallel; judging across clusters is one pass and needs the better judgment.
 
@@ -36,6 +36,7 @@ Steps marked **weekly** run only when `manifest.json.kind` is `weekly`; steps ma
    - `previous_retro.dir` is the last **weekly** run. `previous_retro.daily_syntheses` lists the dailies since it. Runs that left no output are in `skipped_without_output`; say so when the count is non-zero.
    - `previous_retro.tasks` is the current board: the last weekly `TASKS.md` with every daily's new and changed rows laid over it. `stale` lists each row still `todo` / `operator` / `running` with `age_days`. `summary_line` is the exact one-line count to copy on a daily run. `max_id` is the highest row id; new rows start above it. **Stale rows are a finding**, not background. A row sitting on `operator` for two consecutive weekly runs is the interesting case: say so.
    - **Weekly:** `previous_retro.expectations.results` has one row per adjustment last week pre-registered, scored against `manifest.metrics`, which on a weekly run is a **code recount over the trailing 7 days** (`week_recount`), not the new window (`metrics_window`). Report every FAIL and every UNMEASURED. A `hand` metric is yours to judge from the cluster reports and the daily syntheses: state PASS or FAIL with a transcript pointer, or UNMEASURED and why. `previous_retro.expectations.malformed` and any `metric ... is not in the collector's registry` are a defect; name them. Anything that FAILED or came back UNMEASURED two weeks running is a **removal candidate**: say "delete this scaffold" and mean it.
+   - `fix_outcomes` maps a row id to its status after a fix session. Copy that status into `TASKS.md`. A row the session skipped because the problem is gone is `done`; one it skipped for a decision is `operator`.
    - **Daily:** nothing is scored and nothing is pre-registered.
 
 3. **Spawn the cluster readers.** One subagent per cluster in `manifest.json`, each given its letter, the exact report path (`clusters[].report`), the session paths from `clusters[].sessions[]`, and `BRIEF.md` as the contract. Do not soften the brief between readers: an identical contract is what makes the reports comparable. Wait for all of them. Zero clusters (a quiet day, or no session cleared the activity floor) means zero readers, and that is a legitimate run.
@@ -186,6 +187,24 @@ Why it exists: sessions show what the agent did; reviewers show what it got wron
 - `<state_dir>/history.jsonl`: one line per run that passed the gate, carrying `kind` and the exact window as epochs. A dry run and a gated run append nothing. The window anchor reads the run directories, not this file.
 - **Weekly alert, at most 150 prose words:** headline (one sentence), findings count, stale-row count with ids, PASS/FAIL/UNMEASURED counts for last week's expectations, `kill_rule`, and the absolute directory path. **Daily alert, only when `Alert: yes`**, at most 150 prose words: what was found and the directory path. Otherwise the final message is exactly `NO_ALERT`.
 - `SYNTHESIS.md` states, in its counts paragraph, how much of the window was actually read: `sessions_clustered` of `sessions_eligible`, and `interactive_unread`.
+
+## The fix session
+
+Off until `fix.enabled` is true. The retro still only reports. After a finished run, alert or no alert, the driver opens one separate session (`fix.session_command`) with `templates/fix-brief.md`. Its job is one PR, ready for review.
+
+- **Code picks the queue.** `todo` rows only, minus `fix.skip_sections` and minus every row a fix session already handled. New rows first, then rows whose status changed in this run, then the oldest. `retro fix queue --run-dir <dir>` prints it.
+- **The session picks the row:** the first one it can reproduce, close with one PR in `fix.repos`, and finish without the operator. It records each row it passes over with what it ran.
+- **`retro fix done` reads the PR from GitHub** before it tells the operator. A draft, closed or unreadable PR, or one outside `fix.repos`, is refused.
+- **At most `max_open_prs` wait for review.** At the cap no session opens, and the alert lists the waiting PRs. A PR whose state can't be read counts as waiting.
+- **Silence is caught.** A session command that fails is alerted at once. `retro fix watch` alerts once when a session has reported nothing after `overdue_minutes`. Schedule it:
+
+```
+*/30 * * * *  <retro-home>/bin/retro --config <retro-home>/config.json fix watch
+```
+
+- **A session that dies leaves its row open**, so the next run tries it again. A fix PR closed unmerged goes to the operator, and the row is not tried again.
+- **The brief is not a sandbox.** What the session may run is decided by your harness's permission mode and guards.
+- `<state_dir>/fix-ledger.jsonl` holds every event. Set `launcher_prompt_regex` as in the example config, or the opening prompt counts as an operator turn in the steering measure.
 
 ## Dry run
 

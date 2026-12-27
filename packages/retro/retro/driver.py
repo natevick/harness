@@ -7,42 +7,22 @@ import sys
 import time
 
 from . import check as checkmod
-from . import collect, runs
+from . import collect, fixer, runs
+from .command import deliver, fill, render
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent
 PROMPT_TEMPLATE = PACKAGE / "templates" / "run-prompt.md"
 RUNBOOK = PACKAGE / "docs" / "runbook.md"
 
 
-def deliver(cfg, text):
-    if not cfg.notify_command:
-        print(text)
-        return True
-    try:
-        done = subprocess.run(cfg.notify_command, input=text, text=True, capture_output=True,
-                              timeout=cfg.limits.notify_timeout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"notify failed: {type(exc).__name__}", file=sys.stderr)
-        return False
-    return done.returncode == 0
-
-
 def render_prompt(outdir):
-    text = PROMPT_TEMPLATE.read_text()
-    for key, value in (("{{OUTDIR}}", str(outdir)), ("{{RUNBOOK}}", str(RUNBOOK))):
-        text = text.replace(key, value)
-    return text
+    return render(PROMPT_TEMPLATE, {"{{OUTDIR}}": str(outdir), "{{RUNBOOK}}": str(RUNBOOK)})
 
 
 def agent_argv(cfg, prompt, prompt_file, outdir):
-    values = {"{prompt}": prompt, "{prompt_file}": str(prompt_file), "{outdir}": str(outdir),
-              "{output_dir}": cfg.output_dir}
-    out = []
-    for part in cfg.agent_command:
-        for key, value in values.items():
-            part = part.replace(key, value)
-        out.append(part)
-    return out
+    return fill(cfg.agent_command, {
+        "{prompt}": prompt, "{prompt_file}": str(prompt_file), "{outdir}": str(outdir),
+        "{output_dir}": cfg.output_dir})
 
 
 def run_agent(cfg, outdir):
@@ -72,6 +52,11 @@ def mark_outcome(run_dir, outcome):
     (pathlib.Path(run_dir) / runs.OUTCOME_MARKER).write_text(f"{outcome} {stamp}\n")
 
 
+def open_fix_session(cfg, args, run_dir):
+    if not args.dry_run:
+        fixer.launch(cfg, run_dir)
+
+
 def drive(cfg, args):
     started = time.time()
     try:
@@ -97,9 +82,11 @@ def drive(cfg, args):
         return 1
     if briefing == "NO_ALERT":
         mark_outcome(verdict["run_dir"], "NO_ALERT")
+        open_fix_session(cfg, args, verdict["run_dir"])
         return 0
     if not deliver(cfg, briefing):
         return 1
     mark_outcome(verdict["run_dir"], "DELIVERED")
     print(json.dumps({"outcome": "DELIVERED", "run_dir": verdict["run_dir"]}), file=sys.stderr)
+    open_fix_session(cfg, args, verdict["run_dir"])
     return 0

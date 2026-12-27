@@ -13,6 +13,7 @@ DEFAULTS = {
         "min_session_tool_calls": 5,
     },
     "output_dir": "~/.harness/retro/runs",
+    "run_dir_prefix": "retro-",
     "state_dir": "~/.harness/retro/state",
     "timezone": "UTC",
     "weekly_day": "sunday",
@@ -63,6 +64,16 @@ DEFAULTS = {
         "pr_search_slack": 3600,
         "agent_timeout": 3600,
         "notify_timeout": 60,
+        "session_open_timeout": 60,
+    },
+    "fix": {
+        "enabled": False,
+        "session_command": [],
+        "repos": [],
+        "skip_sections": [],
+        "max_open_prs": 3,
+        "max_skips": 8,
+        "overdue_minutes": 180,
     },
     "agent_command": [],
     "notify_command": None,
@@ -137,6 +148,9 @@ def validate(data):
     if (pr["enabled"] or data["escaped_defects"]["enabled"]) and not (pr["author"] and pr["owners"]):
         raise ConfigError("pr_feedback.enabled and escaped_defects.enabled need "
                           "pr_feedback.author and a non-empty pr_feedback.owners allowlist")
+    fix = data["fix"]
+    if fix["enabled"] and not (fix["session_command"] and fix["repos"]):
+        raise ConfigError("fix.enabled needs fix.session_command and a non-empty fix.repos allowlist")
 
 
 def load(path):

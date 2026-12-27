@@ -5,7 +5,7 @@ import pathlib
 import sys
 import time
 
-from . import adapters, check, collect, driver, gate, runs, selftest, steering
+from . import adapters, check, collect, driver, fixer, gate, runs, selftest, steering
 from . import config as configmod
 
 DEFAULT_CONFIG = "~/.harness/retro/config.json"
@@ -40,7 +40,43 @@ def build_parser():
     scorer.add_argument("--labels", default=None)
     renew = sub.add_parser("renew")
     renew.add_argument("--date", default=None)
+    fix_parser(sub.add_parser("fix"))
     return parser
+
+
+def fix_parser(parser):
+    sub = parser.add_subparsers(dest="fix_command", required=True)
+    for name in ("launch", "queue"):
+        sub.add_parser(name).add_argument("--run-dir", required=True)
+    for name, flags in (("done", ("--rows", "--pr", "--summary")), ("skip", ("--row", "--reason")),
+                        ("none", ("--reason",))):
+        child = sub.add_parser(name)
+        for flag in ("--launch", *flags):
+            child.add_argument(flag, required=True)
+    sub.add_parser("watch")
+    sub.add_parser("outcomes")
+
+
+def show(value):
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+    return 0
+
+
+def fix(args, cfg):
+    actions = {
+        "launch": lambda: fixer.launch(cfg, args.run_dir),
+        "queue": lambda: show(fixer.queue(cfg, pathlib.Path(args.run_dir).resolve())),
+        "done": lambda: fixer.done(cfg, args.launch, args.rows.split(","), args.pr, args.summary),
+        "skip": lambda: fixer.skip(cfg, args.launch, args.row, args.reason),
+        "none": lambda: fixer.none(cfg, args.launch, args.reason),
+        "watch": lambda: fixer.watch(cfg),
+        "outcomes": lambda: show(fixer.outcomes(cfg)),
+    }
+    try:
+        return actions[args.fix_command]()
+    except fixer.FixError as exc:
+        print(f"retro fix: {exc}", file=sys.stderr)
+        return 1
 
 
 def append_row(cfg, row):
@@ -54,6 +90,8 @@ def dispatch(args, cfg):
         return collect.run(cfg, args)[0]
     if args.command == "run":
         return driver.drive(cfg, args)
+    if args.command == "fix":
+        return fix(args, cfg)
     if args.command == "check":
         verdict = check.check(cfg, sys.stdin.read(), args.job_start, args.job_end,
                               args.manifest_sha256)

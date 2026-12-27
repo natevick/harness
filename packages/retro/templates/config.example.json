@@ -27,6 +27,16 @@
     "trusted_bots": [],
     "gh_command": "gh"
   },
+  "fix": {
+    "enabled": false,
+    "session_command": [
+      "tmux", "new-window", "-d", "-n", "{name}",
+      "claude", "--session-id", "{session_id}", "--name", "{name}",
+      "--permission-mode", "auto", "{prompt}"
+    ],
+    "repos": [],
+    "skip_sections": []
+  },
   "agent_command": [
     "claude", "-p", "{prompt}", "--allowedTools",
     "Read", "Glob", "Grep", "Agent", "Edit(/{output_dir}/**)",
