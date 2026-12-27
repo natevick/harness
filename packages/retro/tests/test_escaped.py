@@ -256,6 +256,15 @@ class WindowTest(EscapedCase):
         self.assertEqual(sum(b["merged_prs"] for b in series), entry["merged_prs"])
         self.assertEqual(sum(b["escaped_defects"] for b in series), entry["escaped_defects"])
 
+    def test_a_weekly_run_after_a_daily_one_reports_the_week_and_not_the_day(self):
+        rows = [row(n, merged=END - n * DAY) for n in (3, 4, 5)]
+        manifest, entry, outdir = self.measure(FakeGh(rows), kind="weekly", days=1)
+        self.assertEqual(manifest["metrics"]["merged_prs"], 3)
+        self.assertEqual(manifest["metrics_window"]["merged_prs"], 0)
+        self.assertIn("3 merged", entry["short"])
+        self.assertIn("3 PRs merged", (outdir / "ESCAPED-DEFECTS.md").read_text())
+        self.assertEqual(sum(b["merged_prs"] for b in entry["series_7d"]), 3)
+
     def test_a_daily_window_has_no_series(self):
         self.assertIsNone(self.measure(FakeGh([]))[1]["series_7d"])
 

@@ -63,6 +63,13 @@ class StatesTest(support.Workspace):
         got, states = self.states({"T1": "demo-org/a#9"})
         self.assertEqual((got["status"], states["demo-org/a#9"]), ("UNMEASURED", "UNMEASURED"))
 
+    def test_an_unexpected_error_is_unmeasured_and_never_ends_the_run(self):
+        def broken(path, owner=None):
+            raise ValueError("bad shape")
+        got, states = self.states({"T1": "demo-org/a#1"}, broken)
+        self.assertEqual((got["status"], states), ("UNMEASURED", {"demo-org/a#1": "UNMEASURED"}))
+        self.assertIn("ValueError", got["reasons"][0])
+
     def test_missing_pull_requests_do_not_spend_the_failure_budget(self):
         guard = prfeedback.RunGuard(fake, self.config().limits)
         for number in range(20):

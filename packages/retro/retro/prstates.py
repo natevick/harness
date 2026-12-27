@@ -76,8 +76,9 @@ def look_up(run, owners, ref):
     for candidate in [owner] if owner else owners:
         try:
             hits.append(read_if_present(run, candidate, repo, number))
-        except GhError as exc:
-            failures.append(str(exc))
+        except Exception as exc:
+            failures.append(str(exc) if isinstance(exc, GhError)
+                            else f"unexpected {type(exc).__name__}: {exc}")
     hits = [hit for hit in hits if hit]
     if failures:
         reason = " | ".join(failures)

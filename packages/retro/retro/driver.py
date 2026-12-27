@@ -55,12 +55,14 @@ def mark_outcome(run_dir, outcome):
 
 
 def open_fix_session(cfg, args, run_dir):
-    if not args.dry_run:
-        fixer.launch(cfg, run_dir)
+    return 0 if args.dry_run else fixer.launch(cfg, run_dir)
 
 
-def did_not_run(cfg, why):
-    return FAILED_AND_TOLD if deliver(cfg, f"DID-NOT-RUN: {why}") else 1
+def did_not_run(cfg, why, logged=False):
+    text = f"DID-NOT-RUN: {why}"
+    if not logged:
+        print(text, file=sys.stderr)
+    return FAILED_AND_TOLD if deliver(cfg, text) else 1
 
 
 def drive(cfg, args):
@@ -72,7 +74,7 @@ def drive(cfg, args):
     digest = runs.manifest_digest(outdir) if outdir and (outdir / "manifest.json").exists() \
         else None
     if code == 3:
-        return did_not_run(cfg, gate_reasons(outdir))
+        return did_not_run(cfg, gate_reasons(outdir), logged=True)
     if code != 0:
         return did_not_run(cfg, f"the collector exited {code}")
     briefing, error = run_agent(cfg, outdir)
@@ -81,13 +83,11 @@ def drive(cfg, args):
     verdict = checkmod.check(cfg, briefing, started, time.time() + 1, digest)
     if not verdict["ok"]:
         return did_not_run(cfg, verdict["message"])
-    if briefing == "NO_ALERT":
+    if briefing in ("", "NO_ALERT"):
         mark_outcome(verdict["run_dir"], "NO_ALERT")
-        open_fix_session(cfg, args, verdict["run_dir"])
-        return 0
+        return open_fix_session(cfg, args, verdict["run_dir"])
     if not deliver(cfg, briefing):
         return 1
     mark_outcome(verdict["run_dir"], "DELIVERED")
     print(json.dumps({"outcome": "DELIVERED", "run_dir": verdict["run_dir"]}), file=sys.stderr)
-    open_fix_session(cfg, args, verdict["run_dir"])
-    return 0
+    return open_fix_session(cfg, args, verdict["run_dir"])

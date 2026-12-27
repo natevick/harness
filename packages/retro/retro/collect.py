@@ -59,7 +59,10 @@ def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra, 
                            shared),
             names=sources.WEEKLY_RECOUNT)
         for name, result in results.items():
-            wmetrics.update(wresults.get(name, result)["metrics"])
+            recount = wresults.get(name, result)
+            wmetrics.update(recount["metrics"])
+            if recount["files"]:
+                result.update(detail=recount["detail"], files=recount["files"])
         unmeasured = {name: result["reasons"] for name, result in wresults.items()
                       if result["status"] == "UNMEASURED"
                       and results[name]["status"] != "UNMEASURED"}
