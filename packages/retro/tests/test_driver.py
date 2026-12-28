@@ -17,7 +17,7 @@ mode = os.environ.get("AGENT_MODE", "full")
 if mode == "crash":
     sys.exit(3)
 manifest = json.loads((outdir / "manifest.json").read_text())
-if mode == "full":
+if mode in ("full", "blank"):
     board = (manifest["previous_retro"].get("tasks") or {}).get("summary_line", "")
     daily = manifest["kind"] == "daily"
     prereg = "" if daily else "\\n## Pre-registered expectations for next retro\\n- T1 · `hand` — x\\n"
@@ -27,7 +27,7 @@ if mode == "full":
     for c in manifest["clusters"]:
         (outdir / c["report"]).write_text("finding " * 200)
 shorts = " ".join(e["short"] for e in manifest["sources"].values() if "short" in e)
-print("NO_ALERT" if manifest["kind"] == "daily" else "weekly headline, see " + str(outdir)
+print("" if mode == "blank" else "NO_ALERT" if manifest["kind"] == "daily" else "weekly headline, see " + str(outdir)
       + " " + shorts)
 '''
 NOTIFY = '''import os, sys
@@ -56,8 +56,9 @@ class DriverCase(support.Workspace):
         config.setdefault("notify_command", [sys.executable, str(self.notify)])
         cfg = self.config(**config)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = driver.drive(cfg, support.make_args(kind=kind))
+        self.log = out.getvalue()
         return cfg, code
 
     def sent_text(self):
@@ -81,10 +82,27 @@ class DriveTest(DriverCase):
         self.assertEqual(self.sent_text(), "")
         self.assertTrue((self.run_dirs()[0] / runs.OUTCOME_MARKER).read_text().startswith("NO_ALERT"))
 
+    def test_a_quiet_daily_run_may_end_without_a_message(self):
+        with mock.patch.dict(os.environ, {"AGENT_MODE": "blank"}):
+            _, code = self.driven()
+        self.assertEqual((code, self.sent_text()), (0, ""))
+        self.assertTrue((self.run_dirs()[0] / runs.OUTCOME_MARKER).read_text().startswith("NO_ALERT"))
+
+    def test_a_fix_session_that_did_not_open_is_the_exit_code(self):
+        for kind in ("daily", "weekly"):
+            for launched in (1, 3):
+                with mock.patch.object(driver.fixer, "launch", return_value=launched):
+                    self.assertEqual(self.driven(kind)[1], launched, kind)
+
+    def test_the_reason_for_a_failure_is_logged_once_as_well_as_sent(self):
+        with mock.patch.dict(os.environ, {"AGENT_MODE": "crash"}):
+            self.driven()
+        self.assertEqual(self.log.count("DID-NOT-RUN: the agent exited 3"), 1)
+
     def test_an_agent_that_wrote_nothing_is_did_not_run_and_is_not_marked(self):
         with mock.patch.dict(os.environ, {"AGENT_MODE": "nothing"}):
             _, code = self.driven("weekly")
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn("DID-NOT-RUN: SYNTHESIS.md missing", self.sent_text())
         self.assertFalse((self.run_dirs()[0] / runs.OUTCOME_MARKER).exists())
 
@@ -100,25 +118,31 @@ class DriveTest(DriverCase):
         _, code = self.driven()
         self.assertEqual(code, 3)
         self.assertIn("DID-NOT-RUN: no transcript file", self.sent_text())
+        self.assertEqual(self.log.count("DID-NOT-RUN"), 1)
         self.assertFalse((self.run_dirs()[0] / "RUN-PROMPT.md").exists())
 
     def test_an_agent_that_exits_nonzero_is_did_not_run(self):
         with mock.patch.dict(os.environ, {"AGENT_MODE": "crash"}):
             _, code = self.driven()
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn("DID-NOT-RUN: the agent exited 3", self.sent_text())
 
     def test_an_empty_agent_command_says_what_to_configure(self):
         cfg = self.config(agent_command=[], notify_command=[sys.executable, str(self.notify)])
         with contextlib.redirect_stdout(io.StringIO()):
             code = driver.drive(cfg, support.make_args())
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn("agent_command is empty", self.sent_text())
+
+    def test_a_failure_nobody_was_told_about_has_its_own_exit_code(self):
+        with mock.patch.dict(os.environ, {"AGENT_MODE": "crash", "NOTIFY_FAIL": "1"}):
+            _, code = self.driven()
+        self.assertEqual(code, 1)
 
     def test_a_collector_crash_is_delivered(self):
         with mock.patch.dict(os.environ, {"RETRO_FORCE_CRASH": "1"}):
             _, code = self.driven()
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn("DID-NOT-RUN: the collector crashed", self.sent_text())
 
     def test_without_a_notify_command_the_alert_goes_to_stdout(self):
@@ -146,10 +170,9 @@ class WindowLoopTest(DriverCase):
 
 class PromptTest(unittest.TestCase):
     def test_the_shipped_prompt_carries_the_sentinel_that_excludes_the_run_from_itself(self):
-        defaults = configmod.DEFAULTS["own_run_marker"]
-        text = driver.PROMPT_TEMPLATE.read_text()
-        self.assertIn(defaults, text)
-        self.assertIn(defaults, driver.render_prompt(pathlib.Path("/x")))
+        for marker in (configmod.DEFAULTS["own_run_marker"], "my own marker"):
+            cfg = mock.Mock(site_notes=None, own_run_marker=marker)
+            self.assertIn(marker, driver.render_prompt(cfg, pathlib.Path("/x")))
 
     def test_placeholders_are_substituted_in_the_agent_command(self):
         cfg = mock.Mock(agent_command=["a", "{prompt}", "{prompt_file}", "Edit(/{output_dir}/**)"],
@@ -158,7 +181,9 @@ class PromptTest(unittest.TestCase):
                          ["a", "P", "/f", "Edit(//runs/**)"])
 
     def test_the_prompt_names_the_run_directory_and_the_runbook(self):
-        text = driver.render_prompt(pathlib.Path("/runs/retro-1"))
+        text = driver.render_prompt(mock.Mock(site_notes="/etc/notes.md", own_run_marker="m"),
+                                    pathlib.Path("/runs/retro-1"))
+        self.assertIn("/etc/notes.md", text)
         self.assertIn("/runs/retro-1", text)
         self.assertIn(str(driver.RUNBOOK), text)
         self.assertNotIn("{{", text)

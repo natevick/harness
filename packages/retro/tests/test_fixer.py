@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 import support
-from retro import cli, driver, fixer, runs
+from retro import cli, command, driver, fixer, runs
 from retro import config as configmod
 from test_driver import DriverCase
 
@@ -144,7 +144,7 @@ class LaunchTest(FixerCase):
     def test_a_session_that_did_not_open_alerts_and_can_be_retried(self):
         run_dir = self.weekly(("T1", "a", "todo"))
         with mock.patch.dict(os.environ, {"SESSION_FAIL": "1"}):
-            self.assertEqual(fixer.launch(self.cfg, run_dir), fixer.FAILED_AND_TOLD)
+            self.assertEqual(fixer.launch(self.cfg, run_dir), command.FAILED_AND_TOLD)
             self.assertIn("did not open", self.read("sent"))
             with mock.patch.dict(os.environ, {"NOTIFY_FAIL": "1"}):
                 self.assertEqual(fixer.launch(self.cfg, run_dir), 1)

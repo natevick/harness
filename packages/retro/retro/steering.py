@@ -7,16 +7,12 @@ CLASSES = ("steer", "ask", "ack", "unblock")
 METRICS = ("steering_tasks", "steering_turns", "steering_steers", "steering_asks",
            "steering_acks", "steering_unblocks", "steers_per_task_pct", "steers_per_task_7d_pct")
 INDICATIVE = ("steering_steers", "steers_per_task_pct", "steers_per_task_7d_pct")
-BLOCK_RESULT = re.compile(
-    r"doesn't want to proceed|was rejected|permission to use .{0,60} has been denied|denied by"
-    r"|blocked by|hook .{0,40}(?:block|denied)|not allowed|requires? (?:user )?approval"
-    r"|approval (?:timed out|required)|permission denied by|classifier", re.I)
 STEER_LEAD = re.compile(
-    r"^(?:no\b|nope\b|stop\b|don'?t\b|do not\b|wrong\b|wait\b|hold (?:on|up)\b|actually\b"
+    r"^(?:stop\b|don'?t\b|do not\b|wrong\b|wait\b|hold (?:on|up)\b|actually\b"
     r"|instead\b|revert\b|undo\b|never\b|that'?s (?:not|wrong)|not what|that is not"
     r"|(?:what )?why\b|lets? not\b|let'?s not\b|(?:try|retry|redo) again\b"
     r"|you (?:keep|forgot|missed|should|need|still|never|were|said|didn'?t|haven'?t|already|are)"
-    r"|i (?:told|said|asked|already)\b|still (?:not|no|broken|failing|doesn'?t|isn'?t|wrong)"
+    r"|i (?:told|said|asked|already)\b|still (?:not|no|broken|failing|doesn'?t|isn'?t|wrong|a problem)"
     r"|again\b)")
 STEER_ANYWHERE = re.compile(
     r"\bi (?:already|just) (?:told|said|asked)|\bi told you\b|\bi (?:said|asked) (?:you )?(?:to|for)\b"
@@ -31,7 +27,29 @@ STEER_ANYWHERE = re.compile(
 ACK_LEAD = re.compile(
     r"^(?:yes|yep|yeah|y|ok|okay|sure|approved?|go ahead|go|do it|ship it|merged?|deploy(?:ed)?"
     r"|lgtm|sounds good|looks good|good|great|perfect|nice|thanks?|thank you|correct|right"
-    r"|continue|proceed|done|signed|got it|confirmed|tapped|allow(?:ed)?)\b")
+    r"|continue|proceed|done|signed|got it|gotcha|dang|damn|oh|ah|wow|cool|makes sense"
+    r"|confirmed|i approved|tapped|allow(?:ed)?)\b")
+NO_LEAD = re.compile(r"^(?:no|nope)\b")
+FAILED = re.compile(
+    r"^(?:this is the )?error\b|\berror:|\btraceback\b|\bcommand not found\b|\bpermission denied\b"
+    r"|\bexit(?:ed)? (?:code|status) [1-9]|\b(?:hangs?|hanging|stuck|crash(?:ed|es|ing)?)\b"
+    r"|\bi (?:can'?t|cannot|couldn'?t|could not)\b|\bunable to\b")
+QUESTION_LEAD = re.compile(r"^(?:what|whats|what'?s|where|when|how|which|who|anything|any)\b")
+PENDING_REQUEST = re.compile(
+    r"\b(?:tell me|let me know|say so|once you|when you(?:'re| are) ready|until you say|paste)\b")
+QUESTION_MARK = re.compile(r"\?(?![\w=&/])")
+REPLY_PHRASE = re.compile(
+    r"\b(?:say|tell me|reply(?: with)?|type)\s+[\"“`']([^\"”`']{2,40})[\"”`']", re.I)
+FUNCTION_WORDS = frozenset(
+    "a an the and or but to of in on at for with from by as is are was were be been it its this that"
+    " these those them they we you i me my our your us do does did so then now just also if not no"
+    " yes please can will would should could let lets go get got have has had there here what when"
+    " how which who one all any some more up out".split())
+PRECEDING_TAIL_CHARS = 220
+PENDING_REQUEST_CHARS = 100
+QUESTION_TRAILER_WORDS = 20
+SHORT_REPLY_WORDS = 3
+NEW_WORDS_ALLOWED_AFTER_QUESTION = 1
 ACK_MAX_WORDS = 8
 REASK_JACCARD = 0.7
 REASK_MIN_TOKENS = 4
@@ -53,19 +71,46 @@ def is_reask(text, earlier):
     return False
 
 
-def classify_turn(text, earlier=(), blocked=False):
+def content_words(text):
+    squashed = re.sub(r"(?<=\w)-(?=\w)", "", text.lower())
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w
+            for w in re.findall(r"[a-z0-9]+", squashed)} - FUNCTION_WORDS
+
+
+def awaiting_reply(tail):
+    marks = list(QUESTION_MARK.finditer(tail))
+    if marks and len(tail[marks[-1].end():].split()) <= QUESTION_TRAILER_WORDS:
+        return True
+    return PENDING_REQUEST.search(tail[-PENDING_REQUEST_CHARS:]) is not None
+
+
+def asked_for_these_words(head, said):
+    return any(head.startswith(p.strip().lower()) for p in REPLY_PHRASE.findall(said))
+
+
+def classify_turn(text, earlier=(), preceding=""):
     head = " ".join(text.split())[:200].lower().lstrip("\"'`*_ ")
-    acked = len(head.split()) <= ACK_MAX_WORDS and ACK_LEAD.search(head) is not None
-    steered = STEER_LEAD.search(head) is not None or STEER_ANYWHERE.search(head) is not None
-    if acked and not steered:
-        return "unblock" if blocked else "ack"
-    if steered or is_reask(text, earlier):
+    said = " ".join((preceding or "").split())
+    tail = said[-PRECEDING_TAIL_CHARS:].lower()
+    if not tail:
+        return "ask"
+    if is_reask(text, earlier) or any(cue.search(head)
+                                      for cue in (FAILED, STEER_LEAD, STEER_ANYWHERE)):
         return "steer"
-    return "ask"
-
-
-def blocked_by(result_text):
-    return BLOCK_RESULT.search(result_text[:600]) is not None
+    if asked_for_these_words(head, said):
+        return "unblock"
+    awaiting = awaiting_reply(tail)
+    if NO_LEAD.search(head):
+        return "unblock" if awaiting else "steer"
+    if head.endswith("?") or QUESTION_LEAD.search(head):
+        return "steer"
+    words = len(head.split())
+    if ACK_LEAD.search(head) and (awaiting or words <= ACK_MAX_WORDS):
+        return "ack"
+    new_words = len(content_words(head) - content_words(tail))
+    if awaiting and (words <= SHORT_REPLY_WORDS or new_words <= NEW_WORDS_ALLOWED_AFTER_QUESTION):
+        return "unblock"
+    return "ack" if new_words == 0 and not awaiting else "steer"
 
 
 def rate_pct(steers, tasks):
@@ -86,6 +131,7 @@ def counts(sessions):
     unmeasured = bool(turns) and missing == len(turns)
     return {"status": "UNMEASURED" if unmeasured else "MEASURED", "tasks": tasks,
             "turns": len(turns), "turns_without_origin": missing,
+            "scripted_turns": sum(s.get("scripted_turns", 0) for s in population),
             "excluded_non_interactive_sessions": len(sessions) - len(population), **tallied,
             "steers_per_task_pct": -1 if unmeasured else rate_pct(tallied["steer"], tasks)}
 
@@ -127,7 +173,7 @@ def read_labels(path):
 
 def score(rows):
     steer_true = [r for r in rows if r["label"] == "steer"]
-    predicted = [classify_turn(r["text"], r.get("earlier") or (), bool(r.get("blocked")))
+    predicted = [classify_turn(r["text"], r.get("earlier") or (), r.get("preceding") or "")
                  for r in rows]
     caught = sum(1 for r, p in zip(rows, predicted) if r["label"] == "steer" and p == "steer")
     flagged = sum(1 for p in predicted if p == "steer")

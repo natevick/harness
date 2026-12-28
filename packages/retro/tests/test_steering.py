@@ -2,53 +2,43 @@ import json
 import unittest
 
 import support
-from support import DAY, END, assistant, human, tool_error
+from support import DAY, END, assistant, human
 
 from retro import cli, steering
 
+DONE = "The fetch retries now and the tests pass."
+ASKED = "The fetch retries now. Should I deploy it to staging or wait?"
 CLASS_CASES = [
-    ("no, that is not what I asked for", (), False, "steer"),
-    ("Stop. Do not touch the schema", (), False, "steer"),
-    ("why did you rename the module", (), False, "steer"),
-    ("I already told you to use the shared helper", (), False, "steer"),
-    ("you forgot the migration again", (), False, "steer"),
-    ("revert that", (), False, "steer"),
-    ("let's switch to the other approach", (), False, "steer"),
-    ("the build seems to hang", (), False, "steer"),
-    ("try again", (), False, "steer"),
+    ("no, that is not what I asked for", (), DONE, "steer"),
+    ("why did you rename the module", (), DONE, "steer"),
+    ("I already told you to use the shared helper", (), ASKED, "steer"),
+    ("let's switch to the other approach", (), DONE, "steer"),
+    ("error: relation does not exist", (), DONE, "steer"),
     ("compare the two reports for the billing service", (
-        "please compare the two reports for the billing service",), False, "steer"),
-    ("yes", (), False, "ack"),
-    ("approved, ship it", (), False, "ack"),
-    ("looks good, thanks", (), False, "ack"),
-    ("approved", (), True, "unblock"),
-    ("yes do it", (), True, "unblock"),
-    ("no, do not", (), True, "steer"),
-    ("add a timeout to the fetch and log each attempt", (), False, "ask"),
-    ("what does the scheduler do when the queue is empty?", (), False, "ask"),
-    ("now open the pull request", (), False, "ask"),
-    ("check the numbers again after the next run", (), False, "ask"),
-    ("yes the other one, but only for the staging environment and after the migration", (), False,
-     "ask"),
+        "please compare the two reports for the billing service",), ASKED, "steer"),
+    ("now open the pull request", (), DONE, "steer"),
+    ("what does the scheduler do when the queue is empty?", (), DONE, "steer"),
+    ("no", (), DONE, "steer"),
+    ("no", (), ASKED, "unblock"),
+    ("staging", (), ASKED, "unblock"),
+    ("ship staging", (), "Say \"ship staging\" and I will start.", "unblock"),
+    ("yes", (), ASKED, "ack"),
+    ("approved, ship it", (), DONE, "ack"),
+    ("the tests pass", (), DONE, "ack"),
+    ("add a timeout to the fetch and log each attempt", (), "", "ask"),
 ]
 
 
 def labelled(count, text="no, that is not what I asked for", label="steer"):
-    return "\n".join(json.dumps({"text": text, "label": label}) for _ in range(count))
+    return "\n".join(json.dumps({"text": text, "label": label, "preceding": DONE})
+                     for _ in range(count))
 
 
 class ClassifierTest(unittest.TestCase):
     def test_every_class_is_pinned_two_sided(self):
-        for text, earlier, blocked, want in CLASS_CASES:
-            self.assertEqual(steering.classify_turn(text, earlier, blocked), want, text)
-
-    def test_a_short_approval_is_an_unblock_only_right_after_a_tool_block(self):
-        self.assertEqual(steering.classify_turn("approved", (), True), "unblock")
-        self.assertEqual(steering.classify_turn("approved", (), False), "ack")
-
-    def test_blocked_results_are_recognised(self):
-        self.assertTrue(steering.blocked_by("the user doesn't want to proceed with this tool use"))
-        self.assertFalse(steering.blocked_by("exit status 1"))
+        for text, earlier, preceding, want in CLASS_CASES:
+            self.assertEqual(steering.classify_turn(text, earlier, preceding), want,
+                             (text, preceding))
 
 
 class CountsTest(unittest.TestCase):
@@ -100,7 +90,7 @@ class AccuracyTest(support.Workspace):
         self.assertFalse(self.accuracy(labelled(3))["headline"])
 
     def test_a_missed_steer_lowers_recall_below_the_gate(self):
-        text = labelled(9) + "\n" + labelled(9, "this needs another look at the cache", "steer")
+        text = labelled(9) + "\n" + labelled(9, "great, thanks", "steer")
         got = self.accuracy(text)
         self.assertEqual((got["recall"], got["headline"]), (0.5, False))
 
@@ -139,7 +129,7 @@ class SourceTest(support.Workspace):
 
     def test_the_run_reports_steering_marked_indicative_with_no_labels(self):
         manifest = self.run_window([human(END - 7200, "add a timeout to the fetch call"),
-                                    assistant(END - 7190, tools=6),
+                                    assistant(END - 7190, tools=6, text=DONE),
                                     human(END - 7100, "no, that is not what I asked for")])
         entry = manifest["sources"]["steering"]
         self.assertEqual(entry["window"]["steer"], 1)
@@ -150,6 +140,7 @@ class SourceTest(support.Workspace):
     def test_launcher_prompts_are_not_operator_turns_for_steering(self):
         manifest = self.run_window(
             [human(END - 7200, "LAUNCH read the brief and carry it out"),
+             assistant(END - 7150, text=DONE),
              human(END - 7100, "no, that is not what I asked for")],
             launcher_prompt_regex="^LAUNCH")
         window = manifest["sources"]["steering"]["window"]
@@ -158,6 +149,7 @@ class SourceTest(support.Workspace):
     def test_queued_and_injected_records_are_not_steering_turns(self):
         manifest = self.run_window([
             human(END - 7200, "add a timeout to the fetch call"),
+            assistant(END - 7195, text=DONE),
             support.human_blocks(END - 7190, ["<system-reminder>x</system-reminder>"]),
             human(END - 7180, "injected text", isMeta=True),
             human(END - 7170, "typed by a hook", promptSource="hook"),
@@ -166,13 +158,20 @@ class SourceTest(support.Workspace):
         window = manifest["sources"]["steering"]["window"]
         self.assertEqual((window["turns"], window["steer"]), (2, 1))
 
-    def test_a_blocked_tool_makes_the_next_approval_an_unblock(self):
+    def test_an_answer_to_the_agents_question_is_an_unblock(self):
         manifest = self.run_window([
             human(END - 7200, "add a timeout to the fetch call"),
-            assistant(END - 7190, tools=1),
-            tool_error(END - 7180, text="blocked by policy"),
-            human(END - 7170, "approved")])
+            assistant(END - 7190, text=ASKED), human(END - 7170, "staging")])
         self.assertEqual(manifest["sources"]["steering"]["window"]["unblock"], 1)
+
+    def test_a_scripted_headless_prompt_is_counted_apart_and_a_remote_operator_is_not(self):
+        scripted = json.loads(human(END - 7200, "score this text", entrypoint="sdk-cli"))
+        del scripted["origin"]
+        manifest = self.run_window([
+            json.dumps(scripted), assistant(END - 7190, text=DONE),
+            human(END - 7180, "why did you rename it", entrypoint="sdk-cli")])
+        window = manifest["sources"]["steering"]["window"]
+        self.assertEqual((window["scripted_turns"], window["turns"], window["steer"]), (1, 1, 1))
 
     def test_an_expectation_on_an_indicative_metric_scores_unmeasured_not_pass(self):
         previous = self.output / "retro-2026-02-22"

@@ -6,6 +6,7 @@ import pathlib
 import re
 
 from . import config as configmod
+from . import prstates
 from .sessions import iso
 
 DIR_PREFIX = "retro-"
@@ -163,7 +164,7 @@ def previous_retro(cfg, this_date, outdir, same_date_counts):
             [p for p in after if has_output(p) and dir_kind(p) == "daily"])
 
 
-def parse_tasks(text):
+def parse_tasks(text, operator=STALE_STATUSES[1]):
     rows = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -176,8 +177,13 @@ def parse_tasks(text):
         status = cells[-1].strip()
         low = status.lower().lstrip("*_ ")
         rows.append({"id": cells[0], "task": cells[1][:160], "status": status[:200],
-                     "stale": (not low) or low.startswith(STALE_STATUSES)})
+                     "stale": (not low) or low.startswith((*STALE_STATUSES, operator)),
+                     "pr_refs": prstates.refs(stripped)})
     return rows
+
+
+def read_tasks(cfg, path):
+    return parse_tasks((path / "TASKS.md").read_text(errors="replace"), cfg.operator_status)
 
 
 def status_head(status):
@@ -189,7 +195,7 @@ def first_seen_dates(cfg):
     seen = {}
     for path in dirs(cfg):
         if (path / "TASKS.md").exists():
-            for row in parse_tasks((path / "TASKS.md").read_text(errors="replace")):
+            for row in read_tasks(cfg, path):
                 seen.setdefault(row["id"], key(cfg, path)[0])
     return seen
 
@@ -198,7 +204,7 @@ def merged_board(cfg, last_weekly, dailies, today):
     rows = {}
     for path in [last_weekly, *dailies]:
         if (path / "TASKS.md").exists():
-            for row in parse_tasks((path / "TASKS.md").read_text(errors="replace")):
+            for row in read_tasks(cfg, path):
                 rows[row["id"]] = dict(row, source=path.name)
     seen = first_seen_dates(cfg)
     today_date = dt.date.fromisoformat(today)
@@ -207,11 +213,14 @@ def merged_board(cfg, last_weekly, dailies, today):
         row["first_seen"] = first
         row["age_days"] = (today_date - dt.date.fromisoformat(first)).days if first else None
     ordered = sorted(rows.values(), key=lambda r: int(ROW_NUMBER.fullmatch(r["id"]).group(1)))
+    refs = {r["id"]: r.pop("pr_refs") for r in ordered}
     stale = [r for r in ordered if r["stale"]]
+    open_ids = [r["id"] for r in ordered if r["stale"] or status_head(r["status"]) == "pr"]
     ages = [r["age_days"] for r in stale if r["age_days"] is not None]
     board = str(last_weekly / "TASKS.md")
     return {
         "total": len(ordered), "stale": stale,
+        "open_pr_refs": {i: refs[i] for i in open_ids if refs[i]},
         "by_status_head": dict(collections.Counter(status_head(r["status"]) for r in ordered)),
         "max_id": max([int(ROW_NUMBER.fullmatch(r["id"]).group(1)) for r in ordered] or [0]),
         "last_weekly_tasks": board,
@@ -270,7 +279,7 @@ def evaluate(expectations, metrics, indicative=()):
     return out
 
 
-def scored(previous_dir, kind, metrics, indicative=()):
+def scored(previous_dir, kind, metrics, indicative=(), aliases=None):
     note = {"results": [], "malformed": []}
     if kind == "daily":
         return dict(note, note="daily run: the weekly run scores pre-registered expectations")
@@ -281,7 +290,9 @@ def scored(previous_dir, kind, metrics, indicative=()):
     if parsed is None:
         return dict(note, note=f"'{PREREG_HEADING}' section absent from {synthesis}: nothing was "
                                "pre-registered, so no adjustment can be scored this run")
-    return {"results": evaluate(parsed["expectations"], metrics, indicative),
+    renamed = [dict(e, metric=(aliases or {}).get(e["metric"], e["metric"]))
+               for e in parsed["expectations"]]
+    return {"results": evaluate(renamed, metrics, indicative),
             "malformed": parsed["malformed"]}
 
 
@@ -298,5 +309,5 @@ def read_previous(cfg, this_date, outdir, metrics, kind, indicative=()):
             "tasks": merged_board(cfg, last, dailies, this_date)}
     if not (last / "TASKS.md").exists():
         info["tasks"]["note"] = f"no TASKS.md in {last}: the previous weekly left no task board"
-    info["expectations"] = scored(last, kind, metrics, indicative)
+    info["expectations"] = scored(last, kind, metrics, indicative, cfg.metric_aliases)
     return info

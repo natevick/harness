@@ -46,6 +46,7 @@ The installer stages `bin/`, `retro/`, `templates/` and `docs/`, writes `config.
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json renew
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json steering-check --labels labels.jsonl
 ~/.harness/retro/bin/retro --config ~/.harness/retro/config.json fix watch
+~/.harness/retro/bin/retro --config ~/.harness/retro/config.json pr-state owner/repo#12
 ```
 
 Runnable offline example with synthetic transcripts and a fake `gh`: `bash packages/retro/example/run.sh`.
@@ -70,7 +71,10 @@ One JSON file; unknown keys and wrong types are errors, so a typo cannot silentl
 | `escaped_defects.enabled` | escaped defects per merged PR. Off by default; uses the `pr_feedback` author, owners and `gh` command |
 | `markers`, `marker_source_dir` | strings a guard prints, counted as `marker_<name>`, and the source that must still emit them |
 | `job_logs.dir`, `.glob` | cron or job logs scanned for failures, `command not found` and DID-NOT-RUN |
-| `pr_feedback.*` | author, owner allowlist, trusted bots, `gh` command. Off by default |
+| `pr_feedback.*` | author, owner allowlist, trusted bots, our own bots, `gh` command, and a different command per owner (`owner_commands`). Off by default |
+| `site_notes` | a file with your site's own rules, named in the retro's prompt and the reader brief |
+| `operator_status` | the word your board uses for a row waiting on the operator (default `operator`) |
+| `metric_aliases` | old metric name to new, so an expectation written under the old name is still scored |
 | `limits.*` | every threshold in the runbook, with the default shown there |
 | `run_dir_prefix` | what run directories are called before the date (default `retro-`) |
 | `fix.*` | the fix session: `enabled`, the `session_command` that opens it (`{prompt}`, `{brief}`, `{name}`, `{session_id}`), the `repos` it may open a PR in, `skip_sections` (board headings left to the operator), `max_open_prs`, `max_skips`, `overdue_minutes`, `abandoned_days`. Off by default |

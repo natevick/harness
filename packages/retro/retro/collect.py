@@ -6,7 +6,7 @@ import sys
 import time
 import traceback
 
-from . import adapters, fixer, gate, runs, selftest, sessions, sources
+from . import adapters, command, fixer, gate, prstates, runs, selftest, sessions, sources
 from . import config as configmod
 from .sessions import iso
 
@@ -15,12 +15,10 @@ HISTORY_FILE = "history.jsonl"
 TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 
 
-def render_brief(template, outdir, start, end, manifest):
-    text = template.read_text(errors="replace")
-    for key, value in (("{{WINDOW_START}}", iso(start)), ("{{WINDOW_END}}", iso(end)),
-                       ("{{OUTDIR}}", str(outdir)), ("{{MANIFEST}}", str(manifest))):
-        text = text.replace(key, value)
-    return text
+def render_brief(cfg, outdir, start, end, manifest):
+    return command.render(TEMPLATES / "cluster-brief.md", {
+        "{{WINDOW_START}}": iso(start), "{{WINDOW_END}}": iso(end), "{{OUTDIR}}": str(outdir),
+        "{{MANIFEST}}": str(manifest), "{{SITE_NOTES}}": command.site_notes(cfg)})
 
 
 def week_scanner(cfg, adapter, start, end, scan_result):
@@ -61,7 +59,10 @@ def weekly_view(cfg, adapter, start, end, scan_result, metrics, results, extra, 
                            shared),
             names=sources.WEEKLY_RECOUNT)
         for name, result in results.items():
-            wmetrics.update(wresults.get(name, result)["metrics"])
+            recount = wresults.get(name, result)
+            wmetrics.update(recount["metrics"])
+            if recount["files"]:
+                result.update(detail=recount["detail"], files=recount["files"])
         unmeasured = {name: result["reasons"] for name, result in wresults.items()
                       if result["status"] == "UNMEASURED"
                       and results[name]["status"] != "UNMEASURED"}
@@ -111,6 +112,10 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
                for name, result in results.items()}
     threshold = cfg.limits.unmeasured_streak_alert
     previous = runs.read_previous(cfg, this_date, outdir, scored_metrics, kind, indicative)
+    board = previous.get("tasks", {})
+    pr_states = prstates.fetch({"cfg": cfg, "shared": shared, **(extra or {})},
+                               board.pop("open_pr_refs", {}))
+    prstates.quote(board.get("stale", []), pr_states)
     verdicts = collections.Counter(r["verdict"] for r in
                                    previous.get("expectations", {}).get("results", []))
     stale = len(previous.get("tasks", {}).get("stale", []))
@@ -141,6 +146,7 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
         "kill_rule": kill, "records_without_timestamp": scan_result["dropped"],
         "unreadable_transcripts": scan_result["unreadable"], "marker_drift": drift,
         "previous_retro": previous, "fix_outcomes": fixer.outcomes(cfg),
+        "pr_states": pr_states,
     }
     for result in results.values():
         for name, text in result["files"].items():
@@ -148,7 +154,7 @@ def collect(cfg, args, start, end, this_date, outdir, kind, window_source, extra
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
     runs.record_digest(cfg, outdir)
     (outdir / "BRIEF.md").write_text(
-        render_brief(TEMPLATES / "cluster-brief.md", outdir, start, end, manifest_path))
+        render_brief(cfg, outdir, start, end, manifest_path))
     report(manifest, verdicts, stale, kill, cfg)
     if not run_gate["ok"]:
         for reason in run_gate["reasons"]:

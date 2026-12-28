@@ -17,6 +17,9 @@ DEFAULTS = {
     "state_dir": "~/.harness/retro/state",
     "timezone": "UTC",
     "weekly_day": "sunday",
+    "operator_status": "operator",
+    "metric_aliases": {},
+    "site_notes": None,
     "own_run_marker": "harness-retro-run",
     "unattended_prompt_regex": "(?!)",
     "launcher_prompt_regex": "(?!)",
@@ -34,7 +37,9 @@ DEFAULTS = {
         "author": None,
         "owners": [],
         "trusted_bots": [],
+        "self_bots": [],
         "gh_command": "gh",
+        "owner_commands": {},
     },
     "limits": {
         "cluster_size": 6,
@@ -80,9 +85,9 @@ DEFAULTS = {
     "notify_command": None,
 }
 
-FREEFORM = ("markers",)
+FREEFORM = ("markers", "metric_aliases", "owner_commands")
 PATH_KEYS = (("transcripts", "root"), ("steering", "labels"), ("job_logs", "dir"), ("marker_source_dir",),
-             ("output_dir",), ("state_dir",))
+             ("output_dir",), ("state_dir",), ("site_notes",))
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
@@ -149,6 +154,14 @@ def validate(data):
     if (pr["enabled"] or data["escaped_defects"]["enabled"]) and not (pr["author"] and pr["owners"]):
         raise ConfigError("pr_feedback.enabled and escaped_defects.enabled need "
                           "pr_feedback.author and a non-empty pr_feedback.owners allowlist")
+    for owner, argv in data["pr_feedback"]["owner_commands"].items():
+        if not argv or not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+            raise ConfigError(f"pr_feedback.owner_commands.{owner} must be a list of arguments")
+    for bot in data["pr_feedback"]["self_bots"]:
+        if not isinstance(bot, dict) or set(bot) != {"repo", "login_regex"}:
+            raise ConfigError("each pr_feedback.self_bots entry needs repo and login_regex")
+    if data["site_notes"] and not pathlib.Path(data["site_notes"]).is_file():
+        raise ConfigError(f"site_notes {data['site_notes']} is not a file")
     fix = data["fix"]
     if fix["enabled"] and not (fix["session_command"] and fix["repos"]):
         raise ConfigError("fix.enabled needs fix.session_command and a non-empty fix.repos allowlist")

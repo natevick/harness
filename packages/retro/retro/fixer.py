@@ -15,7 +15,6 @@ LEDGER = "fix-ledger.jsonl"
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 SURVIVED = re.compile(r"survived \d+")
 FINISHED = ("pr", "none")
-FAILED_AND_TOLD = 3
 
 
 class FixError(Exception):
@@ -63,7 +62,7 @@ def board(cfg, run_dir):
         if not tasks.exists():
             continue
         for section, body in sections(tasks.read_text(errors="replace")):
-            for row in runs.parse_tasks(body):
+            for row in runs.parse_tasks(body, cfg.operator_status):
                 before = rows.get(row["id"])
                 status = SURVIVED.sub("", row["status"])
                 rows[row["id"]] = {
@@ -139,7 +138,7 @@ def waiting_prs(cfg):
 def outcomes(cfg):
     events = ledger(cfg)
     settled = {e["pr"]: e["state"] for e in of(events, "settled")}
-    words = {"merged": "done", "closed": "operator · fix PR closed unmerged"}
+    words = {"merged": "done", "closed": f"{cfg.operator_status} · fix PR closed unmerged"}
     out = {e["row"]: f"todo · fix session skipped it: {e['reason']}" for e in of(events, "skip")}
     for event in of(events, "pr"):
         state = settled.get(event["pr"])
@@ -182,7 +181,7 @@ def launch(cfg, run_dir):
         text = ("The fix session did not open, so there is no fix PR today: "
                 f"{type(exc).__name__}: {exc}")
         print(f"fix: {text}", file=sys.stderr)
-        return FAILED_AND_TOLD if command.deliver(cfg, text) else 1
+        return command.FAILED_AND_TOLD if command.deliver(cfg, text) else 1
 
 
 def start(cfg, run_dir):
