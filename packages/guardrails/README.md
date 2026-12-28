@@ -14,7 +14,7 @@ The comments guard is the reason this repo exists. A Claude Code hook on `Write|
 | --- | --- | --- |
 | `comments` | a comment or docstring added by a file write, a shell heredoc, a `git apply` patch, or a Codex patch | deny |
 | `pipes` | reading `$?` after piping into `head`/`tail`/`wc`/`cut`/… | deny |
-| `pkill` | `pkill -f`, which matches the shell running it; and any kill by name or user: `pkill` other than `-g`/`-P`/`-s` with numeric ids, `killall`, `kill` fed by `pgrep`/`pidof` | deny (`pgrep -f` warns) |
+| `pkill` | `pkill -f`, which matches the shell running it; and any kill by name or user: `pkill` other than `-g`/`-P`/`-s` with numeric ids, `killall`, `kill` of `$PPID` or of a PID the same command looked up with `ps`/`pgrep`/`pidof`, even through a variable | deny (`pgrep -f` warns) |
 | `review_brevity` | an over-budget PR body, review, comment, commit message or chat message | deny |
 | `brevity` | a reply over the prose-word budget | nudge at next prompt; deny at stop past 2x |
 | `commitment` | "I'll do X" with no cron, task, file, PR or explicit downgrade | deny at stop |

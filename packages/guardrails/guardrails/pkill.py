@@ -3,7 +3,7 @@ import re
 import signal
 
 from . import PASS, deny, warn
-from .shell_text import PLACEHOLDER, commands, strip_prefixes
+from .shell_text import KEYWORDS, PLACEHOLDER, commands, strip_prefixes
 
 FULL_FLAG = re.compile(r"^-[a-zA-Z]*f$|^--full$")
 
@@ -14,7 +14,7 @@ signals your own shell call. That terminates the tool call mid-run (exit 144) an
 processes it was meant to replace still running.
 
 Instead:
-  * kill the recorded pid:  kill $(cat /path/to/pidfile)   or  kill <pid from ps>
+  * to stop your own:       record its process group when you start it, then  kill -- -<pgid>
   * to LOOK, not kill:      /bin/ps -eo pid,etime,cmd | grep -E '[m]ypattern'
 
 Override when you are certain: GUARDRAILS_ALLOW_PKILL_F=1"""
@@ -29,6 +29,17 @@ credential broker is installed, a kill they approve through `broker-run --sudo` 
 
 Inside a container, kill the recorded pgid inside the container instead."""
 
+LOOKUP_DENIAL = """DENIED - killing a parent PID, or a PID this same command looked up. A lookup can match a process
+you did not start, and an orphan's parent can be the manager that runs the whole login.
+
+To stop something you started, record its process group at the start and signal that:
+  setsid <command> & echo $! > run.pgid
+  kill -- -$(cat run.pgid)
+
+If nothing was recorded, look first and stop there:
+  /bin/ps -o pid,ppid,pgid,args -p <pid>
+Read the name. If it is yours, kill that number in the next call."""
+
 CAUTION = (
     "pgrep -f also matches this shell's own argv, so a hit may be your own command rather "
     "than the process you are checking. A count of 0 or 1 here is not evidence. Prefer: "
@@ -37,6 +48,16 @@ CAUTION = (
 
 
 LOOKUPS = ("pgrep", "pidof")
+GROUP_FIELDS = ("pgid", "pgrp", "pid")
+PS_FORMAT = ("-o", "--format")
+PS_SELECT = ("-p", "-q", "--pid", "--quick-pid")
+PS_NO_HEADER = ("h", "-h", "--no-headers", "--no-heading")
+LOOPS = ("while", "until", "for", "select")
+ASSIGN = re.compile(r"^([A-Za-z_]\w*)(\+?)=(.*)$", re.DOTALL)
+DECLARERS = ("export", "local", "declare", "typeset", "readonly")
+READERS = ("read", "mapfile", "readarray")
+NAME_WORD = re.compile(r"^[A-Za-z_]\w*$")
+REFERENCE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{(?:\([^)]*\))?[=!~^]*([A-Za-z_]\w*))")
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
 CONTAINER_RUNNERS = ("docker", "podman")
 CONTAINER_VALUE_OPTIONS = ("-e", "--env", "-u", "--user", "-w", "--workdir", "--env-file", "--detach-keys")
@@ -55,6 +76,7 @@ IDS = re.compile(rf"^(?:\d+(?:,\d+)*|\$(?:\w+|\{{\w+\}}|\$|!)|{PLACEHOLDER})$")
 
 FULL = "full"
 NAME = "name"
+LOOKUP = "lookup"
 PGREP_FULL = "pgrep-full"
 
 
@@ -151,44 +173,143 @@ def brokered(argv):
     return "--sudo" in options
 
 
-def has_lookup(parsed):
+def references(argv, tracked):
+    return any((match[1] or match[2]) in tracked for token in argv for match in REFERENCE.finditer(token))
+
+
+def reads_recorded_group(argv):
+    tokens, index, fields, selected = argv[1:], 0, [], False
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token in PS_NO_HEADER:
+            continue
+        if IDS.match(token):
+            selected = True
+            continue
+        flag, attached = token[:2], token[2:] or None
+        if token.startswith("--"):
+            flag, equals, attached = token.partition("=")
+            attached = attached if equals else None
+        if flag not in PS_FORMAT + PS_SELECT:
+            return False
+        value, index = option_value(tokens, index, attached)
+        if flag in PS_FORMAT:
+            fields += [field.rstrip("=") for field in (value or "").split(",")]
+        elif IDS.match(value or ""):
+            selected = True
+        else:
+            return False
+    return selected and bool(fields) and all(field in GROUP_FIELDS for field in fields)
+
+
+def is_lookup(argv):
+    name = basename(argv[0])
+    return name in LOOKUPS or (name == "ps" and not reads_recorded_group(argv))
+
+
+def has_lookup(parsed, tracked=()):
     for command in parsed:
         argv, _ = unwrap(command.argv)
-        if (argv and basename(argv[0]) in LOOKUPS) or has_lookup(command.inner):
+        if argv and is_lookup(argv):
+            return True
+        if references(command.argv, tracked) or has_lookup(command.inner, tracked):
             return True
     return False
 
 
-def scan(parsed, findings, outer=()):
+def without_keywords(argv):
+    tokens = list(argv)
+    while tokens and tokens[0] in KEYWORDS and tokens[0] not in LOOPS:
+        tokens.pop(0)
+    return tokens
+
+
+def assignments(argv):
+    tokens = [token for token in without_keywords(argv) if token not in LOOPS]
+    if tokens and tokens[0] in DECLARERS:
+        tokens = [token for token in tokens[1:] if not token.startswith("-")]
+    found = [ASSIGN.match(token) for token in tokens]
+    return [match.groups() for match in found] if all(found) else []
+
+
+def loop_ends(parsed):
+    ends, opened = {}, []
+    for index, command in enumerate(parsed):
+        head = without_keywords(command.argv)[:1]
+        if head and head[0] in LOOPS:
+            opened.append(index)
+        elif head == ["done"] and opened:
+            ends[opened.pop()] = index
+    return ends
+
+
+def array_words(parsed, index):
+    following = parsed[index + 1] if index + 1 < len(parsed) else None
+    if following and following.argv and following.argv[0].startswith((PLACEHOLDER, "$")):
+        return [following]
+    return []
+
+
+def track(names, looked_up, tracked):
+    if looked_up:
+        tracked.update(names)
+    else:
+        tracked.difference_update(names)
+
+
+def sends_no_signal(argv):
+    return argv[1:2] in (["-0"], ["-l"], ["-L"]) or argv[1:3] in (["-s", "0"], ["-n", "0"])
+
+
+def scan(parsed, findings, outer=(), tracked=()):
+    tracked = set(tracked)
     lookup_in_pipe = False
-    for command in parsed:
+    ends, fed_until = loop_ends(parsed), -1
+    for index, command in enumerate(parsed):
+        if index in ends and has_lookup([parsed[ends[index]]], tracked):
+            fed_until = max(fed_until, ends[index])
         if not command.piped:
             lookup_in_pipe = False
-        scan(command.inner, findings)
+        scan(command.inner, findings, tracked=tracked)
+        substituted = command.inner
+        if not substituted and any(PLACEHOLDER in token for token in command.argv):
+            substituted = list(outer)
+        for name, appended, value in assignments(command.argv):
+            fed = PLACEHOLDER in value and has_lookup(substituted, tracked)
+            fed = fed or references([value], tracked)
+            fed = fed or (not value and has_lookup(array_words(parsed, index), tracked))
+            if fed or not appended:
+                track([name], fed, tracked)
         argv, via_xargs = unwrap(command.argv)
         if not argv:
             continue
         name = basename(argv[0])
-        substituted = command.inner
-        if not substituted and any(PLACEHOLDER in token for token in argv):
-            substituted = list(outer)
+        looked_up = references(argv, tracked) or has_lookup(substituted, tracked)
         payload = shell_payload(argv)
         if payload is not None:
-            scan(commands(payload), findings, list(outer) + command.inner)
+            scan(commands(payload), findings, list(outer) + command.inner, tracked)
         elif name == "broker-run" and brokered(argv):
             continue
+        elif name == "for":
+            track(argv[1:2], looked_up, tracked)
+        elif name in READERS:
+            fed = looked_up or lookup_in_pipe or index < fed_until
+            track([token for token in argv[1:] if NAME_WORD.match(token)], fed, tracked)
         elif name == "pkill":
             if matches_full(argv):
                 findings.add(FULL)
-            if not scoped_to_ids(argv) or has_lookup(substituted):
+            if not scoped_to_ids(argv):
                 findings.add(NAME)
+            elif looked_up:
+                findings.add(LOOKUP)
         elif name == "killall":
             findings.add(NAME)
-        elif name == "kill" and (has_lookup(substituted) or (via_xargs and lookup_in_pipe)):
-            findings.add(NAME)
+        elif name == "kill" and not sends_no_signal(argv) and (looked_up or (via_xargs and lookup_in_pipe)):
+            findings.add(LOOKUP)
         elif name == "pgrep" and matches_full(argv):
             findings.add(PGREP_FULL)
-        lookup_in_pipe = lookup_in_pipe or name in LOOKUPS
+        lookup_in_pipe = lookup_in_pipe or looked_up or is_lookup(argv)
 
 
 def check_command(command):
@@ -196,9 +317,11 @@ def check_command(command):
         return PASS
 
     findings = set()
-    scan(commands(command), findings)
+    scan(commands(command), findings, tracked=("PPID",))
     if NAME in findings:
         return deny(NAME_DENIAL)
+    if LOOKUP in findings:
+        return deny(LOOKUP_DENIAL)
     if FULL in findings and not os.environ.get("GUARDRAILS_ALLOW_PKILL_F"):
         return deny(DENIAL)
     if PGREP_FULL in findings:
