@@ -60,8 +60,15 @@ guard firing on its own test data. Only real command positions count.
 including the devcontainer's `sleep infinity`. The `-f` rule did not fire because no `-f` was used.
 `pkill` now denies unless every selector is a numeric `-g`/`-P`/`-s` and no pattern is given;
 `killall` always denies; `kill` fed by `pgrep`/`pidof` denies. The denial points at the brokered
-route (`broker-run --sudo`), which passes. There is no env override. Not covered: a lookup stored in
-a variable first (`p=$(pgrep x); kill $p`), loops over a lookup, and `ps`-fed kills.
+route (`broker-run --sudo`), which passes. There is no env override.
+
+December 2026: a subagent looked up a script's parent PID with `ps`, stored it in a variable and killed
+it. The script had been orphaned, so its parent was the login's own service manager, and the whole login
+ended. `ps` was not treated as a lookup, a variable hid any lookup, and the `-f` denial suggested
+"kill <pid from ps>". A lookup is now followed through variables, arrays, loops and `xargs`, and `$PPID`
+denies. Still allowed: a literal PID, a pidfile, `$!`, `kill -0`, and the group of a recorded PID
+(`ps -o pgid= -p <recorded pid>`). Not covered: PIDs found with `lsof`, `ss` or `fuser`, a lookup written
+to a file and read back, and a literal PID of a process that is not yours.
 
 ## truncation — output that landed exactly on its own cap
 

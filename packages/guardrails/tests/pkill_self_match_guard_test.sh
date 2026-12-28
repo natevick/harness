@@ -170,6 +170,70 @@ check deny "stderr merged before the pipe"              'pgrep sleep 2>&1 | xarg
 check deny "pidof piped to xargs kill"                  'pidof sleep | xargs kill'
 
 echo
+echo "KILL FED BY ps, OR OF A PARENT, DENIES — an orphan's parent can be the login's own manager:"
+check deny "a parent looked up in place"                'kill $(ps -o ppid= -p 123)'
+check deny "a parent looked up, printed, then killed"   "P=\$(/bin/ps -o ppid= -p \$(ps -eo pid,args | grep '[f]oo.py' | awk '{print \$1}' | head -1) | tr -d ' '); ps -o pid,args -p \$P | cut -c1-120; kill \$P; cd /tmp"
+check deny "a parent of a recorded pid"                 'P=$(ps -o ppid= -p $(cat run.pid)); kill $P'
+check deny "a parent asked for with the group"          'kill $(ps -o pgid=,ppid= -p 123)'
+check deny "ps, filtered, in place"                     "kill \$(ps aux | grep '[f]oo.py' | awk '{print \$2}')"
+check deny "ps piped to xargs kill"                     "/bin/ps -eo pid,cmd | grep '[f]oo.py' | awk '{print \$1}' | xargs -r kill -TERM"
+check deny "the shell's own parent"                     'kill $PPID'
+check deny "pkill of the parent's children"             'pkill -P $PPID'
+check deny "the parent's group"                         "kill -- -\$(ps -o pgid= -p \$PPID | tr -d ' ')"
+check deny "a group from ps with no pid"                "kill -- -\$(ps -o pgid= | head -1)"
+check deny "a group found by name"                      "kill -- -\$(ps -eo pgid,args | grep '[f]oo.py' | awk '{print \$1}' | head -1)"
+
+echo
+echo "A VARIABLE, LOOP OR ARRAY DOES NOT HIDE THE LOOKUP:"
+check deny "pgrep through a variable"                   'P=$(pgrep foo); kill $P'
+check deny "pidof through a variable"                   'P=$(pidof foo); kill -9 "$P"'
+check deny "braces"                                     'P=$(pgrep foo); kill ${P}'
+check deny "zsh word splitting"                         'P=$(pgrep foo); kill ${=P}'
+check deny "on a later line"                            'P=$(pgrep foo)
+echo found $P
+kill $P'
+check deny "copied through a command"                   'A=$(pgrep foo); B=$(echo $A | head -1); kill $B'
+check deny "a plain copy"                               'P=$(pgrep foo); Q=$P; kill $Q'
+check deny "exported"                                   'export P=$(pgrep foo); kill $P'
+check deny "assigned inside an if"                      'if P=$(pgrep foo); then kill $P; fi'
+check deny "a guarded kill"                             'P=$(pgrep foo); [ -n "$P" ] && kill $P'
+check deny "a for loop"                                 'for p in $(pgrep foo); do kill $p; done'
+check deny "a for loop over a variable"                 'A=$(pgrep foo); for p in $A; do kill $p; done'
+check deny "a while read loop"                          'pgrep foo | while read p; do kill $p; done'
+check deny "a loop fed from its end"                    'while read p; do kill $p; done < <(pgrep foo)'
+check deny "a loop fed by a here-string"                'while read p; do kill $p; done <<< "$(pgrep foo)"'
+check deny "a loop fed by a variable"                   'A=$(pgrep foo); while read p; do kill $p; done <<< "$A"'
+check deny "an array"                                   'pids=($(pgrep foo)); kill "${pids[@]}"'
+check deny "an array added to"                          'pids=(); pids+=($(pgrep foo)); kill "${pids[@]}"'
+check deny "a list built in a loop"                     'for p in $(pgrep foo); do L+=" $p"; done; kill $L'
+check deny "echoed to xargs"                            'P=$(pgrep foo); echo $P | xargs kill'
+check deny "a group in a variable"                      "PG=\$(ps -eo pgid,args | grep '[f]oo' | awk '{print \$1}'); kill -- -\$PG"
+check deny "pkill -P of a looked-up parent"             'P=$(pgrep foo); pkill -P $P'
+check deny "inside bash -c"                             "bash -c 'P=\$(pgrep foo); kill \$P'"
+check deny "set outside bash -c"                        'P=$(pgrep foo); bash -c "kill $P"'
+check deny "a signal after a check that sends none"     'P=$(pgrep foo); kill -0 $P && kill $P'
+check deny "the group of a looked-up pid"               'P=$(pgrep foo); kill -- -$(ps -o pgid= -p $P)'
+
+echo
+echo "WHAT WAS RECORDED STILL PASSES:"
+check silent "a recorded group from a file"             'PG=$(cat run.pgid); kill -TERM -- -$PG'
+check silent "the job just started"                     'sleep 60 & P=$!; kill $P'
+check silent "the group of a recorded pid"              "kill -- -\$(ps -o pgid= -p \$(cat run.pid) | tr -d ' ')"
+check silent "the same through variables"               "pid=\$(cat run.pid); pg=\$(/bin/ps -o pgid= -p \$pid | tr -d ' '); kill -- -\$pg"
+check silent "the group, with headers off"              'kill -- -$(ps --no-headers -o pgid --pid $(cat run.pid))'
+check silent "the group, pid without a flag"            'kill -- -$(ps -o pgid= $(cat run.pid))'
+check silent "a loop over a file of pids"               'while read p; do kill $p; done < run.pids'
+check silent "an array of recorded pids"                'pids=($(cat run.pids)); kill "${pids[@]}"'
+check silent "a loop after one fed by pgrep"            'while read p; do echo $p; done < <(pgrep foo); while read q; do kill $q; done < run.pids'
+check silent "looking at a recorded pid first"          'P=$(cat run.pid); ps -o pid,args -p $P; kill $P'
+check silent "a lookup that is only read"               'N=$(pgrep foo | wc -l); echo $N; kill 12345'
+check silent "a variable set again since"               'P=$(pgrep foo); echo $P; P=$(cat run.pid); kill $P'
+check silent "a check that sends no signal"             'P=$(pgrep foo); while kill -0 $P; do sleep 1; done'
+check silent "the same with -s 0"                       'P=$(pgrep foo); kill -s 0 $P'
+check silent "checking the parent is alive"             'kill -0 $PPID'
+check silent "the lookup and kill in quotes"            "echo 'P=\$(pgrep foo); kill \$P'"
+
+echo
 echo "WRAPPERS AND SEPARATORS DO NOT HIDE IT:"
 check deny "sudo"                                       "sudo pkill -u norm sleep"
 check deny "sudo with a user option"                    "sudo -u norm pkill sleep"
@@ -335,6 +399,29 @@ if printf '%s' "$out" | grep -q 'broker-run'; then
   pass=$((pass + 1)); echo "  ok   the hook output for the incident command names the broker route"
 else
   fail=$((fail + 1)); printf '  FAIL the hook output lacks the route: %s\n' "$out"
+fi
+
+echo
+echo "THE LOOKUP DENIAL SAYS WHAT TO DO INSTEAD:"
+name_text="$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from guardrails import pkill
+print(pkill.check_command("kill $(ps -o ppid= -p 123)").reason)
+' "$(cd "$(dirname "$HOOK")/../.." && pwd)")"
+expect_in_text "recording the group"     'echo $! > run.pgid'
+expect_in_text "killing that group"      'kill -- -$(cat run.pgid)'
+expect_in_text "looking before killing"  'in the next call'
+if [ -z "$name_text" ] || printf '%s' "$name_text" | grep -qwiE 'nate|norm|[0-9]{4}-[0-9]{2}-[0-9]{2}|GUARDRAILS_ALLOW'; then
+  fail=$((fail + 1)); echo "  FAIL the lookup denial is empty, names one site, or offers an env override"
+else
+  pass=$((pass + 1)); echo "  ok   the lookup denial names no site and offers no env override"
+fi
+out="$(run "pkill -f -g 123")"
+if printf '%s' "$out" | grep -q 'pid from ps' || ! printf '%s' "$out" | grep -qF 'kill -- -<pgid>'; then
+  fail=$((fail + 1)); printf '  FAIL the -f denial suggests a looked-up pid: %s\n' "$out"
+else
+  pass=$((pass + 1)); echo "  ok   the -f denial points at the recorded group, not a pid from ps"
 fi
 
 echo
