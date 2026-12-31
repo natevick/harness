@@ -28,6 +28,7 @@ shape with its own exit code. Field-by-field differences are in
 | Harness event | Core call | Verdict handling |
 | --- | --- | --- |
 | pre-shell (about to run a command) | `pipes.check_command(command)` | `deny` blocks the call |
+| | `word_split.check_command(command)` | `deny` blocks the call; always allows unless the shell is zsh |
 | | `pkill.check_command(command)` | `deny` blocks; `warn` is advisory context |
 | | `review_brevity.check_command(command)` | `deny` blocks the call |
 | | `comments.check_shell(command, cwd)` | `deny` blocks the call |

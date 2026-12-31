@@ -46,6 +46,27 @@ syntax. So it fires only when the pipeline's last stage is a display/format filt
 default (`false | head` → `$?` = 0), so the hazard is real; with `set -o pipefail` present the
 read becomes correct and the guard stands down.
 
+## word-split — a command held in a variable, in zsh
+
+2026-11-01: a deploy watcher held its command in a variable and ran it as `$K args` in a loop. zsh
+does not split an unquoted variable on spaces, so it looked for a program named after the whole
+string. Every pass failed, the error was hidden, and the watcher ran 16 minutes and exited 0. A
+written note about it changed nothing: the same mistake was still being made two months later.
+
+2026-12-31: replayed over 30 days of one agent's shell calls, about 70,800 commands. The guard denied
+35. 31 of them had failed: 23 matched on the error in their own output, and the other 8 were read by
+hand. Most showed the error, but some read as a clean or empty result, such as a sabotage check that
+printed nothing and three tools whose help text came back blank. Another guard had stopped the last 4
+before they ran, and they would have failed the same way. None was a false alarm.
+
+It fires only when the shell is zsh (`GUARDRAILS_SHELL`, else `SHELL`), because the same line is correct
+in sh and bash. It fires only on a variable set earlier in the same command and used as the command
+word. A multi-word value passed as an argument is usually a message, so that is left alone. A value
+that names an existing file is one path with a space in it, and runs.
+
+It runs from the `pipes` hook rather than its own, so an install that already has that hook gets it
+with no settings change.
+
 ## pkill — `pkill -f` matches the shell running it
 
 2026-08-11: `/usr/bin/pkill -f 'watch-both.sh'` killed the agent's own shell tool call mid-run
