@@ -38,6 +38,9 @@ check deny "inside a function"                           'G="git -C /srv/app"; f
 check deny "a loop over whole commands"                  'for c in "npm test" "npm run lint"; do $c; done'
 check deny "an exported variable"                        'export G="git -C /srv/app"; $G status'
 check deny "on a later line"                             $'G="git -C /srv/app"\necho hi\n$G status'
+check deny "a value set inside a branch"                 'if true; then G="git -C /srv/app"; fi; $G status'
+check deny "a path to a program, then options"           'P=$(mktemp -d); Q="$P/psql -h x"; $Q -c 1'
+check deny "a known path to a program, then arguments"   'S=/srv/tools; Q="python3 $S/run.py"; $Q x'
 check deny "a value built from another variable"         'G="$BIN --flag"; $G status'
 
 echo
@@ -62,6 +65,15 @@ check allow "the word-split-ok override"                 'G="git -C /srv/app"; $
 check allow "an empty command"                           ''
 mkdir -p "$TMP/My App" && printf '#!/bin/sh\n' >"$TMP/My App/run"
 check allow "one existing path with a space in it"       "APP=\"$TMP/My App/run\"; \$APP --version"
+check allow "that path built from a variable"            "D=\"$TMP\"; APP=\"\$D/My App/run\"; \$APP --version"
+check allow "that path built from a quoted variable"     "D=\"$TMP\"; APP=\"\$D\"/\"My App/run\"; \$APP --version"
+check allow "that path from a loop over a glob"          "for s in \"$TMP/My App\"/*; do \$s; done"
+check allow "a path with a space under a temp folder"    'D=$(mktemp -d); APP="$D/My App/run"; $APP --version'
+HOME="$TMP" check allow "that path under the home folder" 'APP=~/"My App/run"; $APP --version'
+check allow "a new value inside braces"                  'G="git -C /srv/app"; { G=git; }; $G status'
+check allow "a new value inside a branch"                'G="git -C /srv/app"; if true; then G=git; fi; $G status'
+check allow "a new value inside a function"              'G="git -C /srv/app"; f() { G=git; $G status; }; f'
+check allow "assignments handed to env"                  'E="A=1 B=2"; env $E make'
 
 echo
 echo "THE SHELL DECIDES:"
@@ -71,6 +83,23 @@ report "$(verdict "" "$COMMAND")" allow "an unknown shell is left alone"
 report "$(GUARDRAILS_SHELL=zsh; export GUARDRAILS_SHELL
   printf '{"tool_name":"Bash","tool_input":{"command":"G=\\"git -C /srv\\"; $G status"}}' \
     | SHELL=/bin/bash python3 "$HOOK" 2>/dev/null | grep -o '"deny"')" '"deny"' "GUARDRAILS_SHELL overrides SHELL"
+
+echo
+echo "ONLY WHERE THE SHELL IS KNOWN:"
+grok='{"toolName":"run_terminal_command","toolInput":{"command":"G=\"git -C /srv\"; $G status"}}'
+report "$(printf '%s' "$grok" | SHELL=/usr/bin/zsh python3 "$HOOK" 2>/dev/null | grep -c deny)" 0 "SHELL is not trusted for another harness"
+report "$(printf '%s' "$grok" | GUARDRAILS_SHELL=zsh python3 "$HOOK" 2>/dev/null | grep -c deny)" 1 "GUARDRAILS_SHELL turns it on there"
+
+echo
+echo "THE DECISION LOG NAMES THE CHECK THAT DECIDED:"
+logged() {
+  rm -rf "$TMP/state"
+  GUARDRAILS_STATE_DIR="$TMP/state" GUARDRAILS_LOG_DECISIONS=1 verdict /usr/bin/zsh "$1" >/dev/null
+  python3 -c 'import json, sys; entry = json.load(sys.stdin); print(entry["guard"], entry["decision"])' <"$TMP/state/decisions.jsonl"
+}
+report "$(logged 'git status')" "pipes allow" "an allowed command is logged as pipes"
+report "$(logged 'cmd | head -3; echo $?')" "pipes deny" "a pipe denial is logged as pipes"
+report "$(logged "$COMMAND")" "word-split deny" "a word-split denial is logged as word-split"
 
 echo
 echo "THE PIPE CHECK STILL RUNS FROM THE SAME HOOK:"

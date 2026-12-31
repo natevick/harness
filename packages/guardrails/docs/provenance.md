@@ -59,10 +59,12 @@ hand. Most showed the error, but some read as a clean or empty result, such as a
 printed nothing and three tools whose help text came back blank. Another guard had stopped the last 4
 before they ran, and they would have failed the same way. None was a false alarm.
 
-It fires only when the shell is zsh (`GUARDRAILS_SHELL`, else `SHELL`), because the same line is correct
-in sh and bash. It fires only on a variable set earlier in the same command and used as the command
-word. A multi-word value passed as an argument is usually a message, so that is left alone. A value
-that names an existing file is one path with a space in it, and runs.
+It fires only when the shell is zsh, because the same line is correct in sh and bash. `SHELL` answers
+that for Claude Code. Which shell the other harnesses run has not been probed, so there it stays off
+until `GUARDRAILS_SHELL=zsh` is set. It fires only on a variable set earlier in the same command and
+used as the command word. A multi-word value passed as an argument is usually a message, so that is left
+alone. A value that names an existing file is one path with a space in it, and runs. When part of a path
+cannot be known before the command runs, it is let through unless options follow it.
 
 It runs from the `pipes` hook rather than its own, so an install that already has that hook gets it
 with no settings change.
