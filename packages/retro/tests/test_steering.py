@@ -190,10 +190,26 @@ class SourceTest(support.Workspace):
                 self.assertEqual(window["turns"], 1)
 
     def test_a_launcher_prompt_that_was_pasted_is_still_a_launcher_prompt(self):
-        manifest = self.run_window(
-            [human(END - 7200, support.pasted("LAUNCH read the brief and carry it out"))],
-            launcher_prompt_regex="^LAUNCH")
-        self.assertEqual(manifest["sources"]["steering"]["window"]["turns"], 0)
+        brief = support.pasted("LAUNCH read the brief and carry it out")
+        for text in (brief, f"{brief}\ngo"):
+            with self.subTest(text):
+                manifest = self.run_window([human(END - 7200, text)],
+                                           launcher_prompt_regex="^LAUNCH")
+                self.assertEqual(manifest["sources"]["steering"]["window"]["turns"], 0)
+
+    def test_a_pasted_own_run_marker_still_excludes_the_session(self):
+        cfg = self.config()
+        for text in (f"run this\n{support.pasted(cfg.own_run_marker)}",
+                     f"{support.pasted(cfg.own_run_marker)}\nrun this"):
+            with self.subTest(text):
+                window = self.run_window([human(END - 7200, text)])["sources"]["steering"]["window"]
+                self.assertEqual(window["turns"], 0)
+
+    def test_an_empty_paste_is_not_a_turn(self):
+        window = self.run_window([human(END - 7200, "add a timeout"),
+                                  human(END - 7180, support.pasted(" "))])[
+            "sources"]["steering"]["window"]
+        self.assertEqual(window["turns"], 1)
 
     def test_an_answer_to_the_agents_question_is_an_unblock(self):
         manifest = self.run_window([
