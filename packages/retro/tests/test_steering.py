@@ -158,6 +158,59 @@ class SourceTest(support.Workspace):
         window = manifest["sources"]["steering"]["window"]
         self.assertEqual((window["turns"], window["steer"]), (2, 1))
 
+    def test_a_pasted_block_is_an_operator_turn_and_the_typed_words_decide_its_class(self):
+        opening = [human(END - 7200, "add a timeout to the fetch call"),
+                   assistant(END - 7190, text=DONE)]
+        log = support.pasted("Stop hook additional context: the tests pass")
+        cases = {
+            "paste, then typed": (human(END - 7180, f"{log}\nno, that is wrong"), "steer"),
+            "paste, then an approval": (human(END - 7180, f"{log}\nyes"), "ack"),
+            "typed, then paste": (human(END - 7180, f"no, that is wrong\n{log}"), "steer"),
+            "queued": (support.queued(END - 7180, f"{log}\nno, that is wrong"), "steer"),
+            "separate blocks": (support.human_blocks(
+                END - 7180, [log, "<system-reminder>x</system-reminder>", "yes"]), "ack"),
+            "only a paste": (human(END - 7180, support.pasted("API Error: overloaded")), "steer"),
+        }
+        for name, (line, expected) in cases.items():
+            with self.subTest(name):
+                window = self.run_window(opening + [line])["sources"]["steering"]["window"]
+                self.assertEqual((window["turns"], window[expected]), (2, 1))
+
+    def test_a_paste_does_not_make_an_injected_record_an_operator_turn(self):
+        log = support.pasted("the build failed")
+        for name, line in {
+            "typed by a hook": human(END - 7180, log, promptSource="hook"),
+            "not from a person": support.queued(END - 7180, log, kind="task-notification"),
+            "tag around the paste": human(END - 7180, f"<system-reminder>{log}</system-reminder>"),
+            "unclosed": human(END - 7180, "<pasted_content id=\"a1\">the build failed"),
+        }.items():
+            with self.subTest(name):
+                window = self.run_window([human(END - 7200, "add a timeout"), line])[
+                    "sources"]["steering"]["window"]
+                self.assertEqual(window["turns"], 1)
+
+    def test_a_launcher_prompt_that_was_pasted_is_still_a_launcher_prompt(self):
+        brief = support.pasted("LAUNCH read the brief and carry it out")
+        for text in (brief, f"{brief}\ngo"):
+            with self.subTest(text):
+                manifest = self.run_window([human(END - 7200, text)],
+                                           launcher_prompt_regex="^LAUNCH")
+                self.assertEqual(manifest["sources"]["steering"]["window"]["turns"], 0)
+
+    def test_a_pasted_own_run_marker_still_excludes_the_session(self):
+        cfg = self.config()
+        for text in (f"run this\n{support.pasted(cfg.own_run_marker)}",
+                     f"{support.pasted(cfg.own_run_marker)}\nrun this"):
+            with self.subTest(text):
+                window = self.run_window([human(END - 7200, text)])["sources"]["steering"]["window"]
+                self.assertEqual(window["turns"], 0)
+
+    def test_an_empty_paste_is_not_a_turn(self):
+        window = self.run_window([human(END - 7200, "add a timeout"),
+                                  human(END - 7180, support.pasted(" "))])[
+            "sources"]["steering"]["window"]
+        self.assertEqual(window["turns"], 1)
+
     def test_an_answer_to_the_agents_question_is_an_unblock(self):
         manifest = self.run_window([
             human(END - 7200, "add a timeout to the fetch call"),

@@ -27,6 +27,10 @@ def stamp(epoch):
     return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def pasted(text, block="a1b2"):
+    return f'<pasted_content id="{block}">\n{text}\n</pasted_content id="{block}">'
+
+
 def human(epoch, text, **extra):
     record = {"type": "user", "timestamp": stamp(epoch), "origin": {"kind": "human"},
               "promptSource": "typed", "message": {"role": "user", "content": text}}

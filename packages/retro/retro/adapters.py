@@ -12,6 +12,7 @@ NOT_HUMAN = re.compile(
     r"|^This session is being continued"
     r"|^API Error"
     r"|^<")
+PASTED = re.compile(r'<pasted_content id="([^"]*)">(.*?)</pasted_content id="\1">', re.S)
 GENUINE_SOURCES = ("typed", "queued", "suggestion_accepted", "sdk", None)
 COMMAND = re.compile(r"<command-name>(/[a-z][a-z-]*)</command-name>")
 
@@ -61,6 +62,18 @@ def user_parts(content):
             and b["text"].strip()]
 
 
+def operator_message(parts):
+    kept, typed = [], []
+    for part in parts:
+        outside = PASTED.sub(" ", part).strip()
+        if outside and NOT_HUMAN.search(outside):
+            continue
+        kept.append(PASTED.sub(r"\2", part).strip())
+        typed.append(outside)
+    text = " ".join(filter(None, kept))
+    return text, " ".join(filter(None, typed)) or text
+
+
 def genuine_origin(rec):
     origin = rec.get("origin")
     if isinstance(origin, dict) and origin.get("kind"):
@@ -86,17 +99,15 @@ def queued_turn(rec):
     parts = user_parts(prompt)
     if not parts:
         return None
-    kept = [p for p in parts if not NOT_HUMAN.search(p)]
-    return ("human" if kept else "synthetic"), " ".join(kept or parts)
+    text, typed = operator_message(parts)
+    return ("human", text, typed) if text else ("synthetic", " ".join(parts), "")
 
 
 def classify_user(rec):
     parts = user_parts((rec.get("message") or {}).get("content"))
-    kept = [p for p in parts if not NOT_HUMAN.search(p)]
     meta = rec.get("isMeta") or rec.get("isCompactSummary") or not genuine_origin(rec)
-    if kept and not meta:
-        return "human", " ".join(kept)
-    return "synthetic", " ".join(parts)
+    text, typed = ("", "") if meta else operator_message(parts)
+    return ("human", text, typed) if text else ("synthetic", " ".join(parts), "")
 
 
 def epoch_of(stamp):
@@ -151,19 +162,20 @@ class ClaudeCode:
     def event(self, line):
         rec = parse_record(line)
         if rec is None:
-            return {"when": None, "role": "other", "raw": line, "text": "", "model": None,
+            return {"when": None, "role": "other", "raw": line, "text": "", "typed": "",
+                    "model": None,
                     "message_id": None,
                     "uuid": None, "parent": None, "commands": [], "tool_uses": [],
                     "tool_results": [], "origin_known": False, "queued": False, "scripted": False,
                     "source_uuid": None}
         message = rec.get("message") if isinstance(rec.get("message"), dict) else {}
         role = {"assistant": "assistant", "system": "system"}.get(rec.get("type"), "other")
-        text = ""
+        text = typed = ""
         queued = queued_turn(rec)
         if queued:
-            role, text = queued
+            role, text, typed = queued
         elif is_user_turn(rec):
-            role, text = classify_user(rec)
+            role, text, typed = classify_user(rec)
         elif role == "assistant":
             text = " ".join(user_parts(message.get("content")))
         tool_uses, tool_results = [], []
@@ -176,6 +188,7 @@ class ClaudeCode:
                                      "text": joined(texts(block.get("content")))})
         model, message_id = message.get("model"), message.get("id")
         return {"when": epoch_of(rec.get("timestamp")), "role": role, "raw": line, "text": text,
+                "typed": typed,
                 "model": model if isinstance(model, str) and model else None,
                 "message_id": message_id if isinstance(message_id, str) else None,
                 "uuid": rec.get("uuid"), "parent": rec.get("parentUuid"),

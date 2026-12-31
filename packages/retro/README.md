@@ -88,6 +88,7 @@ An adapter is a class with a `name`, `files(root) -> (sessions, subagent_logs, e
 when        epoch seconds, or None when the record has no parseable timestamp
 role        human | synthetic | assistant | system | other
 text        the prompt text for human and synthetic records
+typed       a human prompt without its pasted blocks, or the paste when there is nothing else; steering reads it, and falls back to text when it is missing
 raw         the raw line, scanned for markers on every record except assistant
 origin_known  True when the record says where the prompt came from
 queued      True for a message the operator queued while the agent was mid-turn

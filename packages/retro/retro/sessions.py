@@ -124,9 +124,10 @@ def scan_session(adapter, path, start, end, cfg):
             facts["scripted_turns"] += 1
         elif not launcher.search(event["text"]):
             facts["turns_without_origin"] += not event["origin_known"]
+            typed = event.get("typed") or event["text"]
             facts["turns"].append({"epoch": when, "class": steering.classify_turn(
-                event["text"], earlier, preceding)})
-            earlier.append(event["text"])
+                typed, earlier, preceding)})
+            earlier.append(typed)
     prefixes = tuple(cfg.transcripts.agent_project_prefixes)
     if facts["project"].startswith(prefixes) and facts["origin"] == "interactive":
         facts["origin"] = "agent"
