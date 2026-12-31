@@ -12,6 +12,7 @@ NOT_HUMAN = re.compile(
     r"|^This session is being continued"
     r"|^API Error"
     r"|^<")
+PASTED = re.compile(r'<pasted_content id="([^"]*)">(.*?)</pasted_content id="\1">', re.S)
 GENUINE_SOURCES = ("typed", "queued", "suggestion_accepted", "sdk", None)
 COMMAND = re.compile(r"<command-name>(/[a-z][a-z-]*)</command-name>")
 
@@ -61,6 +62,13 @@ def user_parts(content):
             and b["text"].strip()]
 
 
+def operator_words(parts):
+    outside = [PASTED.sub(" ", part).strip() for part in parts]
+    typed = [text for text in outside if text and not NOT_HUMAN.search(text)]
+    return typed or [" ".join(paste[2].strip() for paste in PASTED.finditer(part))
+                     for part, text in zip(parts, outside) if not text]
+
+
 def genuine_origin(rec):
     origin = rec.get("origin")
     if isinstance(origin, dict) and origin.get("kind"):
@@ -86,13 +94,13 @@ def queued_turn(rec):
     parts = user_parts(prompt)
     if not parts:
         return None
-    kept = [p for p in parts if not NOT_HUMAN.search(p)]
+    kept = operator_words(parts)
     return ("human" if kept else "synthetic"), " ".join(kept or parts)
 
 
 def classify_user(rec):
     parts = user_parts((rec.get("message") or {}).get("content"))
-    kept = [p for p in parts if not NOT_HUMAN.search(p)]
+    kept = operator_words(parts)
     meta = rec.get("isMeta") or rec.get("isCompactSummary") or not genuine_origin(rec)
     if kept and not meta:
         return "human", " ".join(kept)
