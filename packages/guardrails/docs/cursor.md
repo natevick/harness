@@ -125,6 +125,7 @@ can actually enforce the verdict.
 | `pipes` deny | `beforeShellExecution` and `preToolUse` `Shell` | Live. `permission: deny` stopped the shell. `user_message` reached the model. |
 | `pkill` deny | same | Same deny path. The `pkill -f` rule itself was not the command that was blocked live. |
 | `pkill` warn | `preToolUse` `Shell` only | Live channel: `additional_context` on `preToolUse` reached the model. `beforeShellExecution` cannot deliver it. |
+| `word-split` | none | Not wired. Which shell Cursor runs has not been probed, and the guard depends on it. |
 | `comments` shell | `beforeShellExecution` and `preToolUse` `Shell` | Same command string as `pipes`, including heredocs. |
 | `comments` write | `preToolUse` `Write` | Live. Full new file in `content`. `permission: deny` left no file. StrReplace was that Write. `afterFileEdit` is too late. |
 | `review_brevity` shell | `beforeShellExecution` and `preToolUse` `Shell` | Same command string. |
