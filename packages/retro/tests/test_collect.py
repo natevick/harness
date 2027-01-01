@@ -74,6 +74,24 @@ class CollectTest(support.Workspace):
         _, outdir = self.collect(self.config())
         self.assertEqual(self.manifest(outdir)["metrics"]["transcripts_in_window"], 1)
 
+    def test_a_remote_control_session_is_counted_once(self):
+        self.session("a", busy_session(END - 7200))
+        self.session("a", busy_session(END - 7200),
+                     folder=self.transcripts / "a" / "remote-control")
+        _, outdir = self.collect(self.config())
+        manifest = self.manifest(outdir)
+        metrics = manifest["metrics"]
+        self.assertEqual((metrics["transcripts_in_window"], metrics["operator_messages"],
+                          metrics["tool_calls"]), (1, 1, 6))
+        self.assertEqual(manifest["run_gate"]["sessions_eligible"], 1)
+
+    def test_a_remote_control_copy_without_its_parent_is_still_counted(self):
+        self.session("a", busy_session(END - 7200),
+                     folder=self.transcripts / "a" / "remote-control")
+        _, outdir = self.collect(self.config())
+        metrics = self.manifest(outdir)["metrics"]
+        self.assertEqual((metrics["transcripts_in_window"], metrics["operator_messages"]), (1, 1))
+
     def test_subagent_logs_are_counted_separately(self):
         self.session("a", busy_session(END - 7200))
         self.session("agent-1", [assistant(END - 7100, tools=1)],

@@ -67,6 +67,14 @@ class AdapterTest(support.Workspace):
         self.assertEqual(([p.stem for p in main], [p.stem for p in sub], errors),
                          (["a"], ["b"], []))
 
+    def test_a_remote_control_copy_is_read_only_when_its_parent_is_missing(self):
+        self.session("a", ["{}"])
+        self.session("a", ["{}"], folder=self.transcripts / "a" / "remote-control")
+        orphan = self.session("b", ["{}"], folder=self.transcripts / "b" / "remote-control")
+        other = self.session("c", ["{}"], folder=self.transcripts / "a" / "remote-control")
+        main, _, _ = adapters.ClaudeCode().files(self.base / "transcripts")
+        self.assertEqual(set(main), {self.transcripts / "a.jsonl", orphan, other})
+
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads anything")
     def test_an_unreadable_subdirectory_is_reported_not_skipped(self):
         self.locked_dir()
