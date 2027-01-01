@@ -132,6 +132,17 @@ def joined(parts):
     return " ".join(p.strip() for p in parts if isinstance(p, str) and p.strip())
 
 
+def session_path(path):
+    if path.parent.name == "remote-control" and path.stem == path.parent.parent.name:
+        return path.parent.parent.with_name(path.name)
+    return path
+
+
+def duplicates_parent(path):
+    original = session_path(path)
+    return original != path and original.is_file()
+
+
 class ClaudeCode:
     name = "claude-code"
 
@@ -142,7 +153,7 @@ class ClaudeCode:
             dirnames.sort()
             for name in sorted(filenames):
                 path = pathlib.Path(dirpath) / name
-                if name.endswith(".jsonl"):
+                if name.endswith(".jsonl") and not duplicates_parent(path):
                     (sub if "subagents" in path.parts[len(root.parts):] else main).append(path)
         return sorted(main), sorted(sub), errors
 
