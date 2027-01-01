@@ -4,7 +4,7 @@ import os
 import pathlib
 import re
 
-from . import steering
+from . import adapters, steering
 
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 SOURCE_SUFFIXES = (".py", ".sh", ".js", ".ts", ".json")
@@ -42,7 +42,8 @@ def marker_drift(cfg):
 
 def new_facts(path):
     return {
-        "session": path.stem, "path": str(path), "project": path.parent.name,
+        "session": path.stem, "path": str(path),
+        "project": adapters.session_path(path).parent.name,
         "records_in_window": 0, "records_recognised": 0, "records_without_timestamp": 0, "records_timestamped": 0,
         "first_record": None, "last_record": None, "tool_calls": 0, "agent_spawns": 0,
         "tool_errors": 0, "human_turns": 0, "operator_messages": 0, "origin": "interactive",

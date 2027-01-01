@@ -72,8 +72,9 @@ class AdapterTest(support.Workspace):
         self.session("a", ["{}"], folder=self.transcripts / "a" / "remote-control")
         orphan = self.session("b", ["{}"], folder=self.transcripts / "b" / "remote-control")
         other = self.session("c", ["{}"], folder=self.transcripts / "a" / "remote-control")
+        elsewhere = self.session("a", ["{}"], folder=self.transcripts / "a" / "exports")
         main, _, _ = adapters.ClaudeCode().files(self.base / "transcripts")
-        self.assertEqual(set(main), {self.transcripts / "a.jsonl", orphan, other})
+        self.assertEqual(set(main), {self.transcripts / "a.jsonl", orphan, other, elsewhere})
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads anything")
     def test_an_unreadable_subdirectory_is_reported_not_skipped(self):
